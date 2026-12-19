@@ -211,6 +211,14 @@ class Pipeline:
 
         all_ok = True
         bmap = self._box_map(items)
+
+        def _to_unit(v: float, axis: str):
+            """有标定就换算成 mm（X 用 sx，Y 用 sy），没有就还是 px。"""
+            _cal = self.recipe.calibration
+            _k = _cal.sy if axis == "y" else _cal.sx
+            if _cal.valid and _k and _k > 0:
+                return float(v) * float(_k), "mm"
+            return float(v), "px"
         for idx, rule in enumerate(rules, start=1):
             kind = str(rule.get("kind", "x"))
             fno = int(rule.get("from_no", 0) or 0)
@@ -276,7 +284,9 @@ class Pipeline:
                             raw = p[1] - (y1 + y2) / 2.0
                         else:
                             raw = p[0] - (x1 + x2) / 2.0
-                        val = abs(raw) if rule.get("abs", True) else raw
+                        val, _u = _to_unit(raw, kind)
+                        if rule.get("abs", True):
+                            val = abs(val)
                         ok, why = self._judge_rule(rule, val)
                         if ok is False:
                             all_ok = False
@@ -284,7 +294,7 @@ class Pipeline:
                             any_ok = True
                         r_id = f"{rid}_{no}"
                         ctx[r_id] = ItemResult(
-                            r_id, "rule", ok=ok, value=float(val), unit="px",
+                            r_id, "rule", ok=ok, value=float(val), unit=_u,
                             message=f"框{no}→{base}  " + (why or "")
                                     + (f"  {rule.get('note')}" if rule.get("note") else ""))
                     if not any_ok:
@@ -293,18 +303,37 @@ class Pipeline:
                 if it_a is None or it_b is None:
                     ctx[rid] = ItemResult(rid, "rule", ok=False, message="起始/结束框未选")
                     continue
-                pa = self._pick_xy(ctx.get(it_a.id))
                 pb = self._pick_xy(ctx.get(it_b.id))
-                if pa is None or pb is None:
-                    ctx[rid] = ItemResult(rid, "rule", ok=False, message="框内没抓到斑块")
+                if pb is None:
+                    ctx[rid] = ItemResult(rid, "rule", ok=False, message=f"框{tno} 内没抓到斑块")
                     continue
-                raw = (pb[0] - pa[0]) if kind == "x" else (pb[1] - pa[1])
-                val = abs(raw) if rule.get("abs", True) else raw
+                if base.isdigit() and int(base) in bmap:
+                    # 基准框选了框号：量"结束框的抓取点 → 基准框的抓取点"（如 2 号顶部 到 1 号底部）
+                    it_ref = bmap[int(base)]
+                    pref = self._pick_xy(ctx.get(it_ref.id))
+                    if pref is None:
+                        ctx[rid] = ItemResult(rid, "rule", ok=False,
+                                              message=f"基准框{base} 内没抓到斑块")
+                        continue
+                    raw = (pb[0] - pref[0]) if kind == "x" else (pb[1] - pref[1])
+                    _ref_txt = f"框{tno}→基准{base}"
+                else:
+                    pa = self._pick_xy(ctx.get(it_a.id))
+                    if pa is None:
+                        ctx[rid] = ItemResult(rid, "rule", ok=False,
+                                              message=f"框{fno} 内没抓到斑块")
+                        continue
+                    raw = (pb[0] - pa[0]) if kind == "x" else (pb[1] - pa[1])
+                    _ref_txt = f"{fno}→{tno}"
+                val, _u = _to_unit(raw, kind)
+                if rule.get("abs", True):
+                    val = abs(val)
                 ok, why = self._judge_rule(rule, val)
                 if ok is False:
                     all_ok = False
-                ctx[rid] = ItemResult(rid, "rule", ok=ok, value=float(val), unit="px",
-                                      message=(why or "") + (f"  {rule.get('note')}" if rule.get("note") else ""))
+                ctx[rid] = ItemResult(rid, "rule", ok=ok, value=float(val), unit=_u,
+                                      message=_ref_txt + "  " + (why or "")
+                                              + (f"  {rule.get('note')}" if rule.get("note") else ""))
                 continue
 
             if kind == "area":
