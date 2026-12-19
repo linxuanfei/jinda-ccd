@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v74  (2026-12-19)")
+        self.setWindowTitle("JD.vision   v75  (2026-12-19)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1076,7 +1076,7 @@ class MainWindow(QMainWindow):
         self._sync_view()
         self._refresh_calib_label()
 
-        self.setWindowTitle("JD.vision   v74  (2026-12-19)")
+        self.setWindowTitle("JD.vision   v75  (2026-12-19)")
         errors = self.manager.open_all()
         for e in errors:
             self.statusBar().showMessage(f"机位打开失败：{e}", 8000)
@@ -1358,7 +1358,6 @@ class MainWindow(QMainWindow):
     def open_camera_settings(self) -> None:
         """相机设置：触发模式 + 分辨率 + 曝光/增益/帧率（迈德威视）。"""
         from .camera_dialog import CameraSettingsDialog
-        from PySide6.QtWidgets import QMessageBox as _MB   # noqa: F401
         st = self.station
         src = st.source
         if src is None or not hasattr(src, "apply_tune"):
@@ -2954,6 +2953,10 @@ class MainWindow(QMainWindow):
         if item is None or text in ("", "（不选）"):
             return
         item.params["pick_zone"] = text
+        if text.startswith("白色"):
+            item.params["threshold_mode"] = "dark"      # 白=找亮块
+        elif text.startswith("黑色"):
+            item.params["threshold_mode"] = "light"
         try:
             self._sync_pick_lines()
         except Exception:                                # noqa: BLE001
@@ -3252,6 +3255,16 @@ class MainWindow(QMainWindow):
                     continue
                 n += 1
                 cv2.drawContours(img, [c + (x, y)], -1, (0, 255, 0), 1)
+                try:
+                    from ..ops import contour_pick
+                    from ..tuning import resolve_pick_zone
+                    _pk = contour_pick(c, resolve_pick_zone(zone_now), x, y)
+                    if _pk is not None:
+                        _px, _py = int(round(_pk[0])), int(round(_pk[1]))
+                        cv2.line(img, (_px - 12, _py), (_px + 12, _py), (0, 0, 255), 1)
+                        cv2.line(img, (_px, _py - 12), (_px, _py + 12), (0, 0, 255), 1)
+                except Exception:                    # noqa: BLE001
+                    pass
         try:
             _now2 = time.time()
             if _now2 - getattr(self, "_diag_ts", 0) > 1.0:
@@ -3334,7 +3347,7 @@ class MainWindow(QMainWindow):
                 it.params["threshold_low"] = lo
                 it.params["threshold_high"] = hi
                 it.params["pick_zone"] = zone_key
-                it.params["threshold_mode"] = "light" if zone.startswith("白色") else "dark"
+                it.params["threshold_mode"] = "dark" if zone.startswith("白色") else "light"
                 n += 1
         self._restore_raw_view()
         self._sync_pick_lines()

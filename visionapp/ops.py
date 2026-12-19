@@ -252,6 +252,44 @@ def _grid_find(frame: Frame, item: Item, p: dict, x0: int, y0: int,
     return res
 
 
+
+
+def contour_pick(c, zone_key: str, ox: float = 0.0, oy: float = 0.0,
+                 offset: float = 0.0, cx: float | None = None):
+    """在轮廓的极值边（最上/最下/最左/最右）上，取离斑块质心轴线最近的那一点。
+
+    这样抓取点永远落在斑块真实边界上（倾斜/椭圆的斑块也准），
+    而不是落在 bbox 底边那条直线（那里常常是空白）。阈值预览画的红十字用同一函数。
+    """
+    pts = c.reshape(-1, 2).astype(float)
+    if len(pts) == 0:
+        return None
+    xs, ys = pts[:, 0], pts[:, 1]
+    midx = float(xs.mean()) if cx is None else float(cx)
+    midy = float(ys.mean())
+    if zone_key == "top":
+        yy = float(ys.min())
+        sel = ys <= yy + 1.0
+        xs2 = xs[sel]
+        return float(xs2.mean()) + ox, yy + oy - offset
+    if zone_key == "bottom":
+        yy = float(ys.max())
+        sel = ys >= yy - 1.0
+        xs2 = xs[sel]
+        return float(xs2.mean()) + ox, yy + oy + offset
+    if zone_key == "left":
+        xx = float(xs.min())
+        sel = xs <= xx + 1.0
+        ys2 = ys[sel]
+        return xx + ox - offset, float(ys2.mean()) + oy
+    if zone_key == "right":
+        xx = float(xs.max())
+        sel = xs >= xx - 1.0
+        ys2 = ys[sel]
+        return xx + ox + offset, float(ys2.mean()) + oy
+    return midx + ox, midy + oy
+
+
 @register("find_blobs")
 def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResult:
     """阈值 + 形态学 + 连通域，找斑块。
@@ -263,6 +301,13 @@ def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResu
     过滤：``min_area`` / ``max_area`` / ``min_width`` / ``min_height`` / ``min_circularity``。
     """
     p = item.params
+    # 抓取方向自带黑白语义（白色底部=找亮块）：必须在算阈值之前生效，
+    # 否则会拿旧的黑白模式算 mask，抓取点就会跑偏。
+    _z0 = str(p.get("pick_zone", "") or "")
+    if _z0.startswith("白色"):
+        p["threshold_mode"] = "dark"      # 白=找亮块（ops 里 dark 模式=取亮斑块）
+    elif _z0.startswith("黑色"):
+        p["threshold_mode"] = "light"
     # 大框分割：把 ROI 先按"抓取范围"内缩，再切成 cols×rows 个小框分别检测
     # 有手动画/改过的小框就按小框来（一个框里可以随便分几个，且能单独挪）
     cells = p.get("cells")
@@ -358,19 +403,28 @@ def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResu
             continue
         cx = m["m10"] / m["m00"] + ox
         cy = m["m01"] / m["m00"] + oy
-        blobs.append(Blob(cx=cx, cy=cy, area=a, bbox=(x + ox, y + oy, w, h)))
+        _blob = Blob(cx=cx, cy=cy, area=a, bbox=(x + ox, y + oy, w, h))
+        try:
+            _zk = resolve_pick_zone(p.get("pick_zone", "center"))
+            if _zk in ("top", "bottom", "left", "right"):
+                _blob.pick = contour_pick(c, _zk, ox, oy, float(p.get("pick_offset", 0) or 0),
+                                          cx=cx - ox)
+        except Exception:                            # noqa: BLE001
+            pass
+        blobs.append(_blob)
 
     # ---- 抓取位置：按"黑白×区位"从斑块边界取测量点 ----
     zone = p.get("pick_zone", "center")
     # "白色中上/黑色中下" 这种说法自带黑白语义：白色=找亮块，黑色=找暗块
     _z = str(zone)
     if _z.startswith("白色"):
-        p["threshold_mode"] = "light"
-    elif _z.startswith("黑色"):
         p["threshold_mode"] = "dark"
+    elif _z.startswith("黑色"):
+        p["threshold_mode"] = "light"
     pick_offset = float(p.get("pick_offset", 0) or 0)
     for b in blobs:
-        b.pick = sample_point(b.bbox, zone, pick_offset)
+        if getattr(b, "pick", None) is None:
+            b.pick = sample_point(b.bbox, zone, pick_offset)
 
     # 框内一个轮廓都没有（阈值把像素全滤掉了）：退回"按抓取方向找极值点"，
     # 保证规则还能出数值；若轮廓存在、只是被圆度/面积条件筛掉，则保持 0 个不动。
