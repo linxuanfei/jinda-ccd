@@ -783,9 +783,15 @@ class ImageView(QGraphicsView):
             ln_h = QLineF(p[0] - 12, p[1], p[0] + 12, p[1])
             ln_v = QLineF(p[0], p[1] - 12, p[0], p[1] + 12)
             for ln in (ln_h, ln_v):
+                # 白色斑块上红细线看不清：先用黑粗线打底，再画红色 2px
+                bg = LineRoiItem("__ptbg__", ln, "#000000", self)
+                bg.setZValue(11)
+                bg.setPen(_pen("#000000", 5))
+                self._scene.addItem(bg)
+                self._pick_pts.append(bg)
                 it = LineRoiItem("__pt__", ln, theme.color("state.ng"), self)
-                it.setZValue(11)
-                it.setPen(_pen(theme.color("state.ng"), 1))
+                it.setZValue(12)
+                it.setPen(_pen(theme.color("state.ng"), 2))
                 self._scene.addItem(it)
                 self._pick_pts.append(it)
 

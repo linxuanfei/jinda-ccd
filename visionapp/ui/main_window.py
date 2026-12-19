@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v76  (2026-12-19)")
+        self.setWindowTitle("JD.vision   v77  (2026-12-19)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1080,7 +1080,7 @@ class MainWindow(QMainWindow):
         self._sync_view()
         self._refresh_calib_label()
 
-        self.setWindowTitle("JD.vision   v76  (2026-12-19)")
+        self.setWindowTitle("JD.vision   v77  (2026-12-19)")
         errors = self.manager.open_all()
         for e in errors:
             self.statusBar().showMessage(f"机位打开失败：{e}", 8000)
@@ -3304,8 +3304,15 @@ class MainWindow(QMainWindow):
                     _pk = contour_pick(c, resolve_pick_zone(zone_now), x, y)
                     if _pk is not None:
                         _px, _py = int(round(_pk[0])), int(round(_pk[1]))
-                        cv2.line(img, (_px - 12, _py), (_px + 12, _py), (0, 0, 255), 1)
-                        cv2.line(img, (_px, _py - 12), (_px, _py + 12), (0, 0, 255), 1)
+                        # 白色底上红细线看不清：先黑 5px 打底，再红 2px
+                        cv2.line(img, (_px - 14, _py), (_px + 14, _py), (0, 0, 0), 5)
+                        cv2.line(img, (_px, _py - 14), (_px, _py + 14), (0, 0, 0), 5)
+                        cv2.line(img, (_px - 14, _py), (_px + 14, _py), (0, 0, 255), 2)
+                        cv2.line(img, (_px, _py - 14), (_px, _py + 14), (0, 0, 255), 2)
+                        try:
+                            self._last_preview_pick = (_px, _py)
+                        except Exception:                # noqa: BLE001
+                            pass
                 except Exception:                    # noqa: BLE001
                     pass
         try:
@@ -3313,7 +3320,8 @@ class MainWindow(QMainWindow):
             if _now2 - getattr(self, "_diag_ts", 0) > 1.0:
                 self._diag_ts = _now2
                 self._diag(f"预览：frame={base.shape[1]}x{base.shape[0]} 框={n} 红像素={_tinted}"
-                           f" 阈值={lo}~{hi} 范围={_lo_no}~{_hi_no}")
+                           f" 阈值={lo}~{hi} 范围={_lo_no}~{_hi_no} "
+                           f"抓取点={getattr(self, '_last_preview_pick', None)}")
         except Exception:                            # noqa: BLE001
             pass
         if n == 0 and _tinted == 0:
