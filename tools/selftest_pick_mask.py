@@ -105,7 +105,8 @@ def test_distance_pick() -> None:
 def test_mask() -> None:
     print("[3] 阈值屏蔽区（红色蒙版）")
     frame = make_frame()
-    it = Item(id="b", type="find_blobs", params=params(show_mask="on"))
+    from visionapp.core import Rect
+    it = Item(id="b", type="find_blobs", roi=Rect(0, 0, frame.bgr.shape[1], frame.bgr.shape[0]), params=params(show_mask="on"))
     r = find_blobs(frame, it, {})
     check("生成 mask", r.mask is not None and r.mask.shape == frame.bgr.shape[:2])
     check("屏蔽区非空（背景被排除）", r.mask is not None and int((r.mask > 0).sum()) > 1000,

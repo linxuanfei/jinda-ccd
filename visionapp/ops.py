@@ -354,16 +354,17 @@ def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResu
 
     _fh, _fw = frame.bgr.shape[:2]
     _r = item.roi
-    if _r is None:                       # 没画框：按整幅画面处理（旧配方/单测兼容）
+    if _r is None:
+        # 没画框：按整幅画面算（旧配方/单测兼容），但绝对不能把整幅框写回 item.roi，
+        # 否则删除框之后的空项会在下一次检测时"复活"成一个覆盖全画面的大框（3号框）。
         _r = Rect(0, 0, _fw, _fh)
-        item.roi = _r
     if (_r.x >= _fw or _r.y >= _fh
             or _r.x + _r.w <= 0 or _r.y + _r.h <= 0):
         res = ItemResult(item_id=item.id, type=item.type, value=0.0, unit="个")
         res.ok = None
         res.message = f"框在画面外（框 {_r.x},{_r.y} {_r.w}x{_r.h} / 画面 {_fw}x{_fh}）"
         return res
-    img, ox, oy = _crop(frame, item.roi)
+    img, ox, oy = _crop(frame, _r)
     gray = _to_gray(img)
     if p.get("blur", 0):
         k = int(p["blur"])

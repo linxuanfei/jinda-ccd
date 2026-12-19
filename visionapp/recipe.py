@@ -429,6 +429,8 @@ class Pipeline:
         for item in items:
             if not item.type:
                 continue                     # 空白检测项：还没选检测方式，跳过
+            if item.roi is None and item.type == "find_blobs":
+                continue                     # 删掉框后留下的空项：不要再拿整幅图去算
             fn = REGISTRY.get(item.type)
             if fn is None:
                 ctx[item.id] = ItemResult(item.id, item.type, ok=False, message=f"未知算子 {item.type}")
