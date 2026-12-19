@@ -46,6 +46,7 @@ class Blob:
     area: float
     bbox: tuple[int, int, int, int]   # x, y, w, h（整图坐标）
     pick: tuple[float, float] | None = None    # 抓取位置取出来的测量点（整图坐标）
+    angle: float | None = None                 # 不强制水平时，按斑块边界拟合出的倾角(度)
 
     def as_dict(self) -> dict[str, Any]:
         d = {"cx": self.cx, "cy": self.cy, "area": self.area, "bbox": list(self.bbox)}
@@ -424,6 +425,36 @@ def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResu
             if _zk in ("top", "bottom", "left", "right"):
                 _blob.pick = contour_pick(c, _zk, ox, oy, float(p.get("pick_offset", 0) or 0),
                                           cx=cx - ox)
+            try:
+                _force_h = bool(p.get("force_h", True))
+                _force_v = bool(p.get("force_v", True))
+                if (not _force_h) and _zk in ("bottom", "lower", "top", "upper"):
+                    _pts = c.reshape(-1, 2).astype(float)
+                    _xs = np.unique(_pts[:, 0])
+                    _edge = []
+                    for _xx in _xs:
+                        _yy = _pts[_pts[:, 0] == _xx][:, 1]
+                        _edge.append([_xx, float(_yy.max() if _zk in ("bottom", "lower")
+                                                  else _yy.min())])
+                    if len(_edge) >= 3:
+                        _arr = np.array(_edge)
+                        _a, _b = np.polyfit(_arr[:, 0], _arr[:, 1], 1)
+                        _blob.angle = float(np.degrees(np.arctan(_a)))
+                        _blob._fit = (float(_a), float(_b))
+                elif (not _force_v) and _zk in ("left", "right"):
+                    _pts = c.reshape(-1, 2).astype(float)
+                    _ys = np.unique(_pts[:, 1])
+                    _edge = []
+                    for _yy in _ys:
+                        _xx = _pts[_pts[:, 1] == _yy][:, 0]
+                        _edge.append([float(_yy), float(_xx.max() if _zk == "right" else _xx.min())])
+                    if len(_edge) >= 3:
+                        _arr = np.array(_edge)
+                        _a2, _b2 = np.polyfit(_arr[:, 0], _arr[:, 1], 1)
+                        _blob.angle = float(np.degrees(np.arctan(_a2)))
+                        _blob._fitv = (float(_a2), float(_b2))
+            except Exception:                            # noqa: BLE001
+                pass
         except Exception:                            # noqa: BLE001
             pass
         blobs.append(_blob)
@@ -471,6 +502,21 @@ def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResu
     # 太小的斑块（噪声/单像素）不画外框，避免画面上出现莫名其妙的绿点
     res.overlays = [{"kind": "box", "rect": b.bbox, "color": color}
                     for b in blobs if b.bbox[2] >= 5 and b.bbox[3] >= 5]
+    # 不强制水平/垂直：沿斑块边界拟合的斜线画出来（现场验收看这条线是否贴着边）
+    for b in blobs:
+        if getattr(b, "angle", None) is None:
+            continue
+        _x, _y, _w, _h = b.bbox
+        if hasattr(b, "_fit"):
+            _a, _b = b._fit
+            res.overlays.append({"kind": "line", "p1": (_x, _a * (_x - ox) + _b + oy),
+                                 "p2": (_x + _w, _a * (_x + _w - ox) + _b + oy),
+                                 "color": (255, 255, 0)})
+        elif hasattr(b, "_fitv"):
+            _a, _b = b._fitv
+            res.overlays.append({"kind": "line", "p1": (_a * (_y - oy) + _b + ox, _y),
+                                 "p2": (_a * (_y + _h - oy) + _b + ox, _y + _h),
+                                 "color": (255, 255, 0)})
     # 画出抓取点（现场调"抓取位置"时靠它看对不对）
     if str(p.get("show_pick", "off")).lower() in ("on", "1", "true", "yes"):
         for b in blobs:
