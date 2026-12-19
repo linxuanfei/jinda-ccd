@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v75  (2026-12-19)")
+        self.setWindowTitle("JD.vision   v76  (2026-12-19)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -584,7 +584,11 @@ class MainWindow(QMainWindow):
         tb3.widgetForAction(self.act_stop_btn).setObjectName("btnStop")
         a_step = act2(" 检测一次 ", self.step_once)
         a_step.setShortcut("F7")
-        a_step.setToolTip("检测一次 (F7)：不管有没有开自动检测，都立刻取一帧并检测一次（硬件触发没信号也能用）")
+        a_step.setToolTip("检测一次 (F7)：对当前画面/测试图片做一次检测，相机不拍照")
+        a_trig1 = act2(" 触发一次 ", self.trigger_current_camera)
+        a_trig1.setToolTip("让当前选中的相机拍一张照片（不支持外部触发的相机会临时切连续抓一帧）")
+        a_trigall = act2(" 触发所有相机 ", self.trigger_all_cameras)
+        a_trigall.setToolTip("让所有已连接的相机各拍一张照片")
         act2(" 清空计数 ", self.reset_stats)
 
         # 去重：act() 默认把动作加到第一行，本意属于第二行的要从第一行摘掉
@@ -1076,7 +1080,7 @@ class MainWindow(QMainWindow):
         self._sync_view()
         self._refresh_calib_label()
 
-        self.setWindowTitle("JD.vision   v75  (2026-12-19)")
+        self.setWindowTitle("JD.vision   v76  (2026-12-19)")
         errors = self.manager.open_all()
         for e in errors:
             self.statusBar().showMessage(f"机位打开失败：{e}", 8000)
@@ -1116,62 +1120,101 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("已停止")
 
     def step_once(self) -> None:
-        """检测一次：同步跑一遍流水线，结果直接进表并显示标注图（不依赖采集线程）。"""
-        _was_running = bool(self.manager.running())
-        if _was_running:
+        """检测一次：只对当前这张测试图片做一次检测，相机不拍照。"""
+        st = self.station
+        frame = getattr(self, "_raw_frame", None)
+        if frame is None:
             try:
-                self.manager.stop_all()          # 先暂停采集，避免和采集线程抢流水线
-                self.statusBar().showMessage("已暂停采集，正在做单次检测…", 3000)
-            except Exception:                    # noqa: BLE001
-                pass
-        shown = 0
-        for st in self.manager.stations:
-            if not (st.cfg.enabled and st.source is not None):
-                continue
-            st.open_recorder()
-            st.open_outputs()
-            # 硬件/软触发模式下可能一直等不到触发：先强制抓一帧
-            src = st.source
-            trig = str(getattr(src, "trigger", "") or "").lower()
-            if trig in ("hardware", "software") and hasattr(src, "grab_once"):
-                try:
-                    src.grab_once(1500)
-                except Exception as exc:                # noqa: BLE001
-                    self.statusBar().showMessage(f"强制取图失败：{exc}", 6000)
-            frame = getattr(self, "_raw_frame", None)
-            if frame is None:
-                frame = getattr(st.snapshot(), "last_frame", None)
-            if frame is None:
-                frame = getattr(self, "_last_view_frame", None)
-            if frame is None:
-                self.statusBar().showMessage("没有画面可检测：请先连相机出图", 5000)
-                continue
-            base = frame.bgr if hasattr(frame, "bgr") else frame
-            pipe = st.pipeline
-            if pipe is None:
-                self.statusBar().showMessage("流水线未就绪", 4000)
-                continue
-            try:
-                result, annotated = pipe.run(Frame.create(base), annotate=True)
-            except Exception as exc:                    # noqa: BLE001
-                self._log_crash("检测一次", exc)
-                continue
-            st.runner.publish(result, annotated, base)
-            self._raw_frame = base
-            try:
-                self._diag(f"检测一次：frame={base.shape[1]}x{base.shape[0]} "
-                           f"结果项={len(result.results)} 规则={len(self.recipe.rules or [])}")
-            except Exception:                        # noqa: BLE001
-                pass
-            self._last_view_frame = base
-            self.tiles[self.active].view.set_frame(annotated)
-            self._fill_result_table(result.as_dict())
-            self._show_pick_points(result)
-            self._preview_until = time.time() + 3.0     # 3 秒内别被原始帧盖掉标注
-            shown += 1
-        if shown:
-            self.statusBar().showMessage(f"检测一次完成：{shown} 个机位出结果", 4000)
+                frame = self.tiles[self.active].view.frame_bgr()
+            except Exception:                            # noqa: BLE001
+                frame = None
+        if frame is None:
+            frame = getattr(st.snapshot(), "last_frame", None)
+        if frame is None:
+            self.statusBar().showMessage("还没有可检测的图片：先点【触发一次】拍照，或打开一张图片", 5000)
+            return
+        base = frame.bgr if hasattr(frame, "bgr") else frame
+        pipe = st.pipeline
+        if pipe is None:
+            self.statusBar().showMessage("流水线未就绪", 4000)
+            return
+        if self.manager.running():
+            self.manager.stop_all()                      # 防止采集线程把标注图盖掉
+        try:
+            result, annotated = pipe.run(Frame.create(base), annotate=True)
+        except Exception as exc:                         # noqa: BLE001
+            self._log_crash("检测一次", exc)
+            return
+        st.runner.publish(result, annotated, base)
+        self._raw_frame = base
+        self._last_view_frame = base
+        try:
+            self._diag(f"检测一次(仅当前图)：frame={base.shape[1]}x{base.shape[0]} "
+                       f"结果项={len(result.results)} 规则={len(self.recipe.rules or [])}")
+        except Exception:                                # noqa: BLE001
+            pass
+        self.tiles[self.active].view.set_frame(annotated)
+        self._fill_result_table(result.as_dict())
+        self._show_pick_points(result)
+        self._preview_until = time.time() + 3.0
+        self.statusBar().showMessage("已对当前图片检测一次（相机未拍照）", 4000)
         self._poll()
+
+    # ------------------------------------------------------------ 触发拍照
+    def _grab_station_once(self, idx: int, st, timeout_ms: int = 2500):
+        """让某个机位的相机拍一张；返回是否成功。"""
+        src = st.source
+        if src is None:
+            return False
+        frame = None
+        try:
+            if hasattr(src, "grab_once"):
+                frame = src.grab_once(timeout_ms)
+            else:
+                frame = src.read(timeout_ms)
+        except Exception as exc:                         # noqa: BLE001
+            self.statusBar().showMessage(f"触发失败：{exc}", 6000)
+            return False
+        if frame is None:
+            return False
+        base = frame.bgr if hasattr(frame, "bgr") else frame
+        try:
+            self.tiles[idx].view.set_frame(base)
+        except Exception:                                # noqa: BLE001
+            pass
+        if idx == self.active:
+            self._raw_frame = base
+            self._last_view_frame = base
+        try:
+            self._diag(f"触发拍照：机位{idx + 1} frame={base.shape[1]}x{base.shape[0]}")
+        except Exception:                                # noqa: BLE001
+            pass
+        return True
+
+    def trigger_current_camera(self) -> None:
+        """触发一次：当前选中的相机拍一张照片。"""
+        if self.manager.running():
+            self.manager.stop_all()
+        idx = self.active
+        st = self.station
+        if st.source is None:
+            self.statusBar().showMessage("当前机位没有连接相机", 4000)
+            return
+        ok = self._grab_station_once(idx, st)
+        self.statusBar().showMessage(
+            f"已触发 {st.cfg.display_name()} 拍了一张" if ok else "触发一次失败：没有取到画面", 4000)
+
+    def trigger_all_cameras(self) -> None:
+        """触发所有相机：所有已连接的相机各拍一张照片。"""
+        if self.manager.running():
+            self.manager.stop_all()
+        n = 0
+        for idx, st in enumerate(self.manager.stations):
+            if st.source is None:
+                continue
+            if self._grab_station_once(idx, st):
+                n += 1
+        self.statusBar().showMessage(f"已触发 {n} 个相机各拍一张", 5000)
 
     def _show_pick_points(self, result) -> None:
         """把本次检测的抓取中心点画到画面上（品红十字）。"""
