@@ -68,7 +68,9 @@ except ImportError:                             # 退回 Qt5（Win7）
                                 ControlModifier=Qt.ControlModifier, ShiftModifier=Qt.ShiftModifier,
                                 AltModifier=Qt.AltModifier)
     Qt.Key = _enum("Key", Key_Delete=Qt.Key_Delete, Key_Escape=Qt.Key_Escape,
-                   Key_A=Qt.Key_A, Key_Return=Qt.Key_Return, Key_Enter=Qt.Key_Enter)
+                   Key_A=Qt.Key_A, Key_Return=Qt.Key_Return, Key_Enter=Qt.Key_Enter,
+                   Key_Left=Qt.Key_Left, Key_Right=Qt.Key_Right, Key_Up=Qt.Key_Up,
+                   Key_Down=Qt.Key_Down, Key_Space=Qt.Key_Space)
     Qt.PenStyle = _enum("PenStyle", NoPen=Qt.NoPen, DashLine=Qt.DashLine,
                         SolidLine=Qt.SolidLine, DotLine=Qt.DotLine)
     Qt.BrushStyle = _enum("BrushStyle", NoBrush=Qt.NoBrush, SolidPattern=Qt.SolidPattern)
@@ -77,7 +79,8 @@ except ImportError:                             # 退回 Qt5（Win7）
                                ScrollBarAlwaysOn=Qt.ScrollBarAlwaysOn,
                                ScrollBarAsNeeded=Qt.ScrollBarAsNeeded)
     Qt.CursorShape = _enum("CursorShape", CrossCursor=Qt.CrossCursor,
-                           ArrowCursor=Qt.ArrowCursor, PointingHandCursor=Qt.PointingHandCursor)
+                           ArrowCursor=Qt.ArrowCursor, PointingHandCursor=Qt.PointingHandCursor,
+                           ClosedHandCursor=Qt.ClosedHandCursor, OpenHandCursor=Qt.OpenHandCursor)
     Qt.AspectRatioMode = _enum("AspectRatioMode", KeepAspectRatio=Qt.KeepAspectRatio)
     Qt.Orientation = _enum("Orientation", Horizontal=Qt.Horizontal, Vertical=Qt.Vertical)
     Qt.AlignmentFlag = _enum("AlignmentFlag", AlignLeft=Qt.AlignLeft, AlignCenter=Qt.AlignCenter,
