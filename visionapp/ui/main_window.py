@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v73  (2026-12-19)")
+        self.setWindowTitle("JD.vision   v74  (2026-12-19)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -546,23 +546,24 @@ class MainWindow(QMainWindow):
             tb3.addAction(a)
             return a
 
-        tb3.addWidget(QLabel(" 模式 "))
+        # 运行方式：内部固定连续循环（单次已由【检测一次】覆盖），不再放在界面上
         self.cb_mode = QComboBox()
         self.cb_mode.addItem("连续", MODE_CONTINUOUS)
-        self.cb_mode.addItem("单次", MODE_SINGLE)
-        tb3.addWidget(self.cb_mode)
 
-        # 触发模式（相机硬件怎么出图）：随时切换，不用每次进管理菜单
-        tb3.addWidget(QLabel(" 触发 "))
+        # 唯一的相机模式选项：连续采集 / 硬件触发 / 软件触发（与相机设置对话框同一份数据）
+        tb3.addWidget(QLabel(" 相机模式 "))
         self.cb_trigger = QComboBox()
         self.cb_trigger.addItem("连续采集", "continuous")
         self.cb_trigger.addItem("硬件触发", "hardware")
-        self.cb_trigger.addItem("软触发", "software")
+        self.cb_trigger.addItem("软件触发", "software")
         self.cb_trigger.setToolTip(
-            "相机出图方式：\n连续采集 = 一直出图（调机用）\n"
-            "硬件触发 = 等外部信号才出一帧（产线用，没信号就不出图）")
+            "相机出图方式（三选一）：\n连续采集 = 一直出图（调机用）\n"
+            "硬件触发 = 等外部信号才出一帧（产线用）\n软件触发 = 软件命令才出图")
         self.cb_trigger.currentIndexChanged.connect(self._on_trigger_changed)
         tb3.addWidget(self.cb_trigger)
+        a_camset = act2(" 相机设置… ", self.open_camera_settings)
+        a_camset.setToolTip("触发模式 / 分辨率 / 曝光 / 增益 / 帧率")
+        tb3.addAction(a_camset)
 
         self.act_auto = QAction("自动检测", self, checkable=True)
         self.act_auto.setChecked(True)
@@ -1075,7 +1076,7 @@ class MainWindow(QMainWindow):
         self._sync_view()
         self._refresh_calib_label()
 
-        self.setWindowTitle("JD.vision   v73  (2026-12-19)")
+        self.setWindowTitle("JD.vision   v74  (2026-12-19)")
         errors = self.manager.open_all()
         for e in errors:
             self.statusBar().showMessage(f"机位打开失败：{e}", 8000)
@@ -1353,6 +1354,69 @@ class MainWindow(QMainWindow):
         self._ensure_preview()
         self.statusBar().showMessage("已切回相机，开始实时采集", 6000)
         return True
+
+    def open_camera_settings(self) -> None:
+        """相机设置：触发模式 + 分辨率 + 曝光/增益/帧率（迈德威视）。"""
+        from .camera_dialog import CameraSettingsDialog
+        from PySide6.QtWidgets import QMessageBox as _MB   # noqa: F401
+        st = self.station
+        src = st.source
+        if src is None or not hasattr(src, "apply_tune"):
+            QMessageBox.information(self, "相机设置", "当前没有连接迈德威视相机（图片模式或未连接）。")
+            return
+        cur = {
+            "trigger": getattr(src, "trigger", "continuous"),
+            "exposure_ms": getattr(src, "exposure_ms", None) or 0.3,
+            "gain": getattr(src, "gain", None) or 1.0,
+            "fps": getattr(src, "fps", None) or 0.0,
+            "width": int(getattr(src, "native_width", 0) or 0),
+            "height": int(getattr(src, "native_height", 0) or 0),
+            "auto_exposure": bool(getattr(src, "auto_exposure", False)),
+        }
+        nw = int(getattr(src, "native_width", 0) or cur["width"] or 2448)
+        nh = int(getattr(src, "native_height", 0) or cur["height"] or 2048)
+        dlg = CameraSettingsDialog(cur, nw, nh, self)
+        if not dlg.exec():
+            return
+        v = dlg.values()
+        was_running = bool(self.manager.running())
+        if was_running:
+            self.manager.stop_all()
+        msgs = []
+        try:
+            try:
+                src.auto_exposure = bool(v.get("auto_exposure"))
+                src._sdk.set_ae(src._handle, 1 if v.get("auto_exposure") else 0)
+            except Exception:                            # noqa: BLE001
+                pass
+            src.apply_tune(exposure_ms=v["exposure_ms"], gain=v["gain"], fps=v["fps"],
+                           trigger=v["trigger"])
+            msgs.append("触发/曝光/增益已下发")
+        except Exception as exc:                         # noqa: BLE001
+            self.statusBar().showMessage(f"相机参数下发失败：{exc}", 8000)
+        if int(v["width"]) != nw or int(v["height"]) != nh or True:
+            if v["width"] and v["height"]:
+                try:
+                    src.set_resolution(int(v["width"]), int(v["height"]))
+                    msgs.append(f"分辨率 {v['width']}×{v['height']} 已下发")
+                except Exception as exc:                 # noqa: BLE001
+                    msgs.append(f"分辨率设置失败：{exc}")
+        src.native_width = int(v["width"] or nw)
+        src.native_height = int(v["height"] or nh)
+        cfg = dict(getattr(st.cfg, "source", {}) or {})
+        cfg.update({"trigger": v["trigger"], "exposure_ms": v["exposure_ms"],
+                    "gain": v["gain"], "fps": v["fps"],
+                    "width": v["width"], "height": v["height"]})
+        st.cfg.source = cfg
+        self.settings.set("last_source", cfg)
+        _i = self.cb_trigger.findData(v["trigger"])
+        if _i >= 0:
+            self.cb_trigger.blockSignals(True)
+            self.cb_trigger.setCurrentIndex(_i)
+            self.cb_trigger.blockSignals(False)
+        if was_running:
+            self.start_run()
+        self.statusBar().showMessage("相机设置：" + "；".join(msgs), 8000)
 
     def _on_trigger_changed(self) -> None:
         """切换当前机位相机的触发模式（立即下发给相机）。"""

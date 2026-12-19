@@ -274,6 +274,21 @@ def pick_device(devices: list[dict[str, Any]], serial: str = "",
 
 
 # ---------------------------------------------------------------- 后端：C 接口
+class tSdkImageResolution(Structure):
+    """迈德威视分辨率描述（mvsdk.h: tSdkImageResolution）。"""
+    _fields_ = [
+        ("iIndex", c_uint),
+        ("iWidth", c_uint),
+        ("iHeight", c_uint),
+        ("iHOffsetFOV", c_uint),
+        ("iVOffsetFOV", c_uint),
+        ("iWidthFOV", c_uint),
+        ("iHeightFOV", c_uint),
+        ("iZoomWidth", c_uint),
+        ("iZoomHeight", c_uint),
+    ]
+
+
 class CtypesMindVision:
     """经典 C 接口（MVCAMSDK_X64.dll / libMVSDK.so），GigE 相机走这套。"""
 
@@ -299,6 +314,13 @@ class CtypesMindVision:
         lib.CameraSetAeState.restype = c_int
         lib.CameraSetTriggerMode.argtypes = [c_int, c_int]
         lib.CameraSetTriggerMode.restype = c_int
+        for _fn in ("CameraGetImageResolution", "CameraSetImageResolution"):
+            if hasattr(lib, _fn):
+                try:
+                    getattr(lib, _fn).argtypes = [c_int, POINTER(tSdkImageResolution)]
+                    getattr(lib, _fn).restype = c_int
+                except Exception:                        # noqa: BLE001
+                    pass
         lib.CameraSetExposureTime.argtypes = [c_int, c_double]
         lib.CameraSetExposureTime.restype = c_int
         lib.CameraSetAnalogGain.argtypes = [c_int, c_int]
@@ -355,6 +377,24 @@ class CtypesMindVision:
 
     def set_trigger(self, handle: int, mode: int) -> None:
         self._ok(self.lib.CameraSetTriggerMode(c_int(handle), c_int(mode)), "CameraSetTriggerMode")
+
+    def set_resolution(self, handle: int, width: int, height: int) -> None:
+        """改相机输出分辨率（ROI）。SDK 没有该导出时抛 MindVisionError。"""
+        lib = self.lib
+        if not hasattr(lib, "CameraGetImageResolution") or not hasattr(lib, "CameraSetImageResolution"):
+            raise MindVisionError("当前迈德威视 SDK 不带分辨率接口")
+        res = tSdkImageResolution()
+        code = lib.CameraGetImageResolution(c_int(handle), byref(res))
+        self._ok(code, "CameraGetImageResolution")
+        res.iIndex = 0xFFFFFFFF
+        res.iWidth = int(width)
+        res.iHeight = int(height)
+        res.iHOffsetFOV = 0
+        res.iVOffsetFOV = 0
+        res.iWidthFOV = int(width)
+        res.iHeightFOV = int(height)
+        code = lib.CameraSetImageResolution(c_int(handle), byref(res))
+        self._ok(code, "CameraSetImageResolution")
 
     def set_exposure_us(self, handle: int, microseconds: float) -> None:
         self._ok(self.lib.CameraSetExposureTime(c_int(handle), c_double(float(microseconds))),
@@ -453,6 +493,23 @@ class MvsdkModule:
 
     def set_trigger(self, handle: int, mode: int) -> None:
         self._ok(self.mod.CameraSetTriggerMode(handle, int(mode)), "CameraSetTriggerMode")
+
+    def set_resolution(self, handle: int, width: int, height: int) -> None:
+        mod = self.mod
+        fn_get = getattr(mod, "CameraGetImageResolution", None)
+        fn_set = getattr(mod, "CameraSetImageResolution", None)
+        if fn_get is None or fn_set is None:
+            raise MindVisionError("当前 mvsdk 绑定不带分辨率接口")
+        res = mod.tSdkImageResolution()
+        self._ok(fn_get(handle, byref(res)), "CameraGetImageResolution")
+        res.iIndex = 0xFFFFFFFF
+        res.iWidth = int(width)
+        res.iHeight = int(height)
+        res.iHOffsetFOV = 0
+        res.iVOffsetFOV = 0
+        res.iWidthFOV = int(width)
+        res.iHeightFOV = int(height)
+        self._ok(fn_set(handle, byref(res)), "CameraSetImageResolution")
 
     def set_exposure_us(self, handle: int, microseconds: float) -> None:
         self._ok(self.mod.CameraSetExposureTime(handle, float(microseconds)), "CameraSetExposureTime")
@@ -927,6 +984,8 @@ class MindVisionSource(FrameSource):
         self._sdk.set_output(self._handle)         # 输出 BGR8（退 Mono8）
         self._push()
         self._sdk.play(self._handle)
+        self.native_width = 0
+        self.native_height = 0
         self._info = SourceInfo(name=f"mindvision:{self.model}", width=0, height=0,
                                 fps=float(self.fps or 0), serial=self.serial)
         # 打开后先抓一帧：① 把分辨率填进 info（界面上不用等第一帧）
@@ -939,6 +998,8 @@ class MindVisionSource(FrameSource):
             self._pending = head
             self._info.width = int(head.shape[1])
             self._info.height = int(head.shape[0])
+            self.native_width = int(head.shape[1])
+            self.native_height = int(head.shape[0])
         self._start_background_grab()
         return None
 
@@ -1034,6 +1095,21 @@ class MindVisionSource(FrameSource):
         return Frame.create(image, index=idx, source=self._name,
                             serial=self.serial, model=self.model, trigger=self.trigger,
                             backend=self._backend_kind)
+
+    def set_resolution(self, width: int, height: int) -> None:
+        """把相机输出分辨率改成 width×height（相机已打开才真正下发）。"""
+        width, height = int(width), int(height)
+        if width <= 0 or height <= 0:
+            raise MindVisionError("分辨率必须大于 0")
+        if self._handle is None or self._sdk is None or self._sdk.kind == "":
+            self.native_width = width
+            self.native_height = height
+            return
+        fn = getattr(self._sdk, "set_resolution", None)
+        if fn is None:
+            raise MindVisionError("当前相机驱动不支持设置分辨率")
+        fn(self._handle, width, height)
+        self._pending = None
 
     def grab_once(self, timeout_ms: int = 1500):
         """强制取一帧（硬件触发没有触发信号时，临时切连续取一张再切回来）。"""
