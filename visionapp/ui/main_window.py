@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v77  (2026-12-19)")
+        self.setWindowTitle("JD.vision   v78  (2026-12-19)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1080,7 +1080,7 @@ class MainWindow(QMainWindow):
         self._sync_view()
         self._refresh_calib_label()
 
-        self.setWindowTitle("JD.vision   v77  (2026-12-19)")
+        self.setWindowTitle("JD.vision   v78  (2026-12-19)")
         errors = self.manager.open_all()
         for e in errors:
             self.statusBar().showMessage(f"机位打开失败：{e}", 8000)
@@ -3299,9 +3299,8 @@ class MainWindow(QMainWindow):
                 n += 1
                 cv2.drawContours(img, [c + (x, y)], -1, (0, 255, 0), 1)
                 try:
-                    from ..ops import contour_pick
-                    from ..tuning import resolve_pick_zone
-                    _pk = contour_pick(c, resolve_pick_zone(zone_now), x, y)
+                    from ..ops import pick_for_contour
+                    _pk = pick_for_contour(c, zone_now, x, y)
                     if _pk is not None:
                         _px, _py = int(round(_pk[0])), int(round(_pk[1]))
                         # 白色底上红细线看不清：先黑 5px 打底，再红 2px

@@ -290,6 +290,21 @@ def contour_pick(c, zone_key: str, ox: float = 0.0, oy: float = 0.0,
     return midx + ox, midy + oy
 
 
+
+def pick_for_contour(c, zone, ox: float = 0.0, oy: float = 0.0, offset: float = 0.0):
+    """预览与检测共用：按轮廓算出"真正会抓的那个点"。
+
+    上/下/左/右 → 轮廓极值边上的点（contour_pick）；
+    上中/下中/中心 → 外框按比例取点（sample_point），与检测保持一致。
+    """
+    zk = resolve_pick_zone(zone)
+    if zk in ("top", "bottom", "left", "right"):
+        return contour_pick(c, zk, ox, oy, offset)
+    x, y, w, h = cv2.boundingRect(c)
+    px, py = sample_point((x + ox, y + oy, w, h), zk, offset)
+    return px, py
+
+
 @register("find_blobs")
 def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResult:
     """阈值 + 形态学 + 连通域，找斑块。
