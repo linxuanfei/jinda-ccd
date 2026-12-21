@@ -1020,8 +1020,8 @@ class ImageView(QGraphicsView):
             r = rect.normalized()
             self.roiEdited.emit(key, Rect(int(r.x()), int(r.y()), int(r.width()), int(r.height())))
 
-    def _line_near(self, scene_pos, tol_px: float = 9.0):
-        """找离鼠标最近的直线（容差 9 屏幕像素），方便点中细线。"""
+    def _line_near(self, scene_pos, tol_px: float = 3.0):
+        """找离鼠标最近的直线（容差仅 3 屏幕像素，必须点到线附近才选中）。"""
         import math
         z = max(0.05, float(self.transform().m11() or 1.0))
         bd = float(tol_px) / z
