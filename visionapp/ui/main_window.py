@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v87  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v88  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -505,6 +505,12 @@ class MainWindow(QMainWindow):
         self.act_mask_draw.setToolTip("画一个屏蔽框：框内像素不参与检测（可画多个）")
         self.act_mask_draw.triggered.connect(self.start_mask_draw)
         tb2.addAction(self.act_mask_draw)
+        self.act_mask_show = QAction("显示屏蔽效果", self, checkable=True)
+        self.act_mask_show.setChecked(True)
+        self.act_mask_show.setToolTip("勾上=屏蔽区显示为黑块；取消=隐藏黑色效果，方便调试时看原图（屏蔽仍然生效）")
+        self.act_mask_show.toggled.connect(self._on_mask_visible_toggled)
+        tb2.addAction(self.act_mask_show)
+        self._show_mask_visual = True
         self.act_mask_clear = QAction("清除屏蔽框", self)
         self.act_mask_clear.triggered.connect(self.clear_masks)
         tb2.addAction(self.act_mask_clear)
@@ -3375,7 +3381,7 @@ class MainWindow(QMainWindow):
                 f"（框={len(self.recipe.items)}）", 6000)
             return
         try:
-            for _mm in (self.recipe.masks or []):    # 阈值预览里屏蔽框也画成纯黑
+            for _mm in ((self.recipe.masks or []) if getattr(self, "_show_mask_visual", True) else []):
                 _mx, _my, _mw, _mh = [int(v) for v in _mm[:4]]
                 cv2.rectangle(img, (_mx, _my), (_mx + _mw, _my + _mh), (0, 0, 0), -1)
         except Exception:                            # noqa: BLE001
@@ -3768,7 +3774,7 @@ class MainWindow(QMainWindow):
                 it.params["cells"] = [_clamp_cell(c, fw, fh) for c in (it.params.get("cells") or [])]
         self.view.set_extra_rects(self.recipe.detect_area, loc_rect)
         try:
-            self.view.set_mask_rects(self.recipe.masks)
+            self.view.set_mask_rects(self.recipe.masks if getattr(self, "_show_mask_visual", True) else [])
         except Exception:                                # noqa: BLE001
             pass
         # 当前检测项的小框（有就画出来，可单独拖）
@@ -3988,6 +3994,13 @@ class MainWindow(QMainWindow):
             self.act_select.setChecked(False)
         self.view.set_mask_mode(True)
         self.statusBar().showMessage("请在画面上拖出【屏蔽框】（红框），框内像素不参与检测", 8000)
+
+    def _on_mask_visible_toggled(self, on: bool) -> None:
+        self._show_mask_visual = bool(on)
+        self.act_mask_show.setText("显示屏蔽效果" if on else "隐藏屏蔽效果")
+        self._restore_raw_view()
+        self._sync_view()
+        self.statusBar().showMessage("屏蔽效果：" + ("显示黑块" if on else "隐藏（屏蔽仍生效）"), 4000)
 
     def _on_mask_created(self, rect: Rect) -> None:
         self._push_undo()
