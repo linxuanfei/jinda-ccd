@@ -486,8 +486,27 @@ def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResu
 
     # 框内一个轮廓都没有（阈值把像素全滤掉了）：退回"按抓取方向找极值点"，
     # 保证规则还能出数值；若轮廓存在、只是被圆度/面积条件筛掉，则保持 0 个不动。
-    if not blobs and not contours:
-        gray_roi = gray if gray is not None else None
+    if not blobs and not contours and not (frame.meta.get("masks") or []):
+        gray_roi = gray.copy() if gray is not None else None
+        # 屏蔽框里的像素也不许被极值点兜底抓到：设成极端值排除
+        try:
+            for _mm in (frame.meta.get("masks") or []):
+                _mx, _my, _mw, _mh = [int(v) for v in _mm[:4]]
+                _lx0, _ly0 = max(0, _mx - ox), max(0, _my - oy)
+                _lx1 = min(gray_roi.shape[1], _mx + _mw - ox)
+                _ly1 = min(gray_roi.shape[0], _my + _mh - oy)
+                if _lx1 > _lx0 and _ly1 > _ly0:
+                    if str(zone).startswith("白色"):
+                        gray_roi[_ly0:_ly1, _lx0:_lx1] = 0
+                    else:
+                        gray_roi[_ly0:_ly1, _lx0:_lx1] = 255
+        except Exception:                            # noqa: BLE001
+            pass
+        if gray_roi is not None:
+            _valid = ((gray_roi > 0).any() if str(zone).startswith("白色")
+                      else (gray_roi < 255).any())
+            if not _valid:
+                gray_roi = None                      # 全被屏蔽：不出兜底点
         if gray_roi is not None and gray_roi.size:
             if str(zone).startswith("白色"):
                 iy, ix = np.unravel_index(int(np.argmax(gray_roi)), gray_roi.shape)

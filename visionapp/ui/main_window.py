@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v86  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v87  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -3374,6 +3374,12 @@ class MainWindow(QMainWindow):
                 f"没有可预览的像素：画面 {base.shape[1]}x{base.shape[0]}，阈值 {lo}~{hi}"
                 f"（框={len(self.recipe.items)}）", 6000)
             return
+        try:
+            for _mm in (self.recipe.masks or []):    # 阈值预览里屏蔽框也画成纯黑
+                _mx, _my, _mw, _mh = [int(v) for v in _mm[:4]]
+                cv2.rectangle(img, (_mx, _my), (_mx + _mw, _my + _mh), (0, 0, 0), -1)
+        except Exception:                            # noqa: BLE001
+            pass
         self.view.set_frame(img)
         self.statusBar().showMessage(
             f"阈值预览：连通域 {n} 个，红色 {_tinted} 像素（红=被排除）", 4000)

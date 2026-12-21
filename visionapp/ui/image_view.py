@@ -924,8 +924,8 @@ class ImageView(QGraphicsView):
             except Exception:                        # noqa: BLE001
                 continue
             item = QGraphicsRectItem(QRectF(x, y, w, h))
-            item.setPen(QPen(QColor(255, 60, 60), 2, Qt.PenStyle.DashLine))
-            item.setBrush(QBrush(QColor(255, 0, 0, 70)))
+            item.setPen(QPen(QColor(255, 60, 60), 1, Qt.PenStyle.DashLine))
+            item.setBrush(QBrush(QColor(0, 0, 0, 255)))     # 屏蔽区 = 纯黑，不会被看到里面的东西
             item.setZValue(17)
             self._scene.addItem(item)
             self._mask_items.append(item)
