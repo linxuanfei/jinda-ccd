@@ -119,6 +119,12 @@ def _fit_stations_to_cameras(line, settings):
 
 def main() -> int:
     _setup_frozen_output()
+    try:
+        import faulthandler
+        _fault = open(os.path.join(BASE, "logs", "fault.log"), "a", buffering=1)
+        faulthandler.enable(_fault, all_threads=True)
+    except Exception:                                # noqa: BLE001
+        pass
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--line", default="", help="产线配置文件（默认 config/line.json）")

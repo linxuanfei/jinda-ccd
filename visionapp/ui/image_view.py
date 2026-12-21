@@ -832,14 +832,19 @@ class ImageView(QGraphicsView):
             except Exception:                            # noqa: BLE001
                 pass
         self._pick_pts = []
+        try:
+            _z = max(0.05, float(self.transform().m11() or 1.0))
+        except Exception:                                # noqa: BLE001
+            _z = 1.0
+        _half = max(3, int(round(9.0 / _z)))            # 屏幕上始终约 ±9px，不随放大变大
         for p in points or []:
-            ln_h = QLineF(p[0] - 12, p[1], p[0] + 12, p[1])
-            ln_v = QLineF(p[0], p[1] - 12, p[0], p[1] + 12)
+            ln_h = QLineF(p[0] - _half, p[1], p[0] + _half, p[1])
+            ln_v = QLineF(p[0], p[1] - _half, p[0], p[1] + _half)
             for ln in (ln_h, ln_v):
-                # 白色斑块上红细线看不清：先用黑粗线打底，再画红色 2px
+                # 白色斑块上红细线看不清：先用黑线打底，再画红色细线
                 bg = LineRoiItem("__ptbg__", ln, "#000000", self)
                 bg.setZValue(11)
-                bg.setPen(_pen("#000000", 5))
+                bg.setPen(_pen("#000000", 3))
                 bg._locked = True
                 bg.setAcceptedMouseButtons(_no_mouse_button())
                 bg.setAcceptHoverEvents(False)
@@ -847,7 +852,7 @@ class ImageView(QGraphicsView):
                 self._pick_pts.append(bg)
                 it = LineRoiItem("__pt__", ln, theme.color("state.ng"), self)
                 it.setZValue(12)
-                it.setPen(_pen(theme.color("state.ng"), 2))
+                it.setPen(_pen(theme.color("state.ng"), 1))
                 it._locked = True
                 it.setAcceptedMouseButtons(_no_mouse_button())
                 it.setAcceptHoverEvents(False)

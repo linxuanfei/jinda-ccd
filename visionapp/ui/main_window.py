@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v98  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v99  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -3444,11 +3444,16 @@ class MainWindow(QMainWindow):
                     _pk = pick_for_contour(c, zone_now, x, y)
                     if _pk is not None:
                         _px, _py = int(round(_pk[0])), int(round(_pk[1]))
-                        # 十字改小（±7px，1px 细线），不挡抓取位置
-                        cv2.line(img, (_px - 7, _py), (_px + 7, _py), (0, 0, 0), 3)
-                        cv2.line(img, (_px, _py - 7), (_px, _py + 7), (0, 0, 0), 3)
-                        cv2.line(img, (_px - 7, _py), (_px + 7, _py), (0, 0, 255), 1)
-                        cv2.line(img, (_px, _py - 7), (_px, _py + 7), (0, 0, 255), 1)
+                        # 十字按当前缩放换算成固定屏幕大小（约 ±7 屏幕像素），放大看也小
+                        try:
+                            _zv = max(0.05, float(self.view.transform().m11() or 1.0))
+                        except Exception:                # noqa: BLE001
+                            _zv = 1.0
+                        _hl = max(2, int(round(7.0 / _zv)))
+                        cv2.line(img, (_px - _hl, _py), (_px + _hl, _py), (0, 0, 0), 2)
+                        cv2.line(img, (_px, _py - _hl), (_px, _py + _hl), (0, 0, 0), 2)
+                        cv2.line(img, (_px - _hl, _py), (_px + _hl, _py), (0, 0, 255), 1)
+                        cv2.line(img, (_px, _py - _hl), (_px, _py + _hl), (0, 0, 255), 1)
                         try:
                             self._last_preview_pick = (_px, _py)
                         except Exception:                # noqa: BLE001
@@ -3508,6 +3513,10 @@ class MainWindow(QMainWindow):
 
     def _apply_detect_threshold(self) -> None:
         """设定阈值：把当前上/下阈值 + 抓取方向应用到 起始框..结束框 范围的检测项。"""
+        try:
+            self._diag("设定阈值：开始")
+        except Exception:                            # noqa: BLE001
+            pass
         self._stop_preview_timer()
         lo = int(self.sp_det_lo.value())
         hi = int(self.sp_det_hi.value())
@@ -3548,6 +3557,10 @@ class MainWindow(QMainWindow):
                 n += 1
         self._restore_raw_view()
         self._sync_pick_lines()
+        try:
+            self._diag(f"设定阈值：完成（{n} 个框，{lo}~{hi}）")
+        except Exception:                            # noqa: BLE001
+            pass
         self.statusBar().showMessage(f"已对 {n} 个框设定阈值 {lo}~{hi}、抓取方向 {zone}", 6000)
 
     def _on_judge_changed(self) -> None:
