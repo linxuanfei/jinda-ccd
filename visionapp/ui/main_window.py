@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v92  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v93  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -2579,16 +2579,7 @@ class MainWindow(QMainWindow):
             self._refresh_item_list(select=min(idx, max(0, len(items) - 1)))
             self._sync_view()
             # 撤销后回到"选择/移动"状态（不要停留在画框/画屏蔽框状态）
-            try:
-                self.view.set_mask_mode(False)
-                self.view.set_line_mode(False)
-                self.view.set_area_mode(False)
-                if not self.act_select.isChecked():
-                    self.act_select.setChecked(True)
-                else:
-                    self.view.set_select_mode(True)
-            except Exception:                        # noqa: BLE001
-                pass
+            self._back_to_select_mode()
             self.statusBar().showMessage(f"已撤销（剩余可撤销 {len(self._undo_stack)} 步）", 4000)
         except Exception as exc:                            # noqa: BLE001
             self.statusBar().showMessage(f"撤销失败：{exc}", 5000)
@@ -4044,6 +4035,19 @@ class MainWindow(QMainWindow):
         self._sync_view()
 
     # ---------------------------------------------------------------- 屏蔽框
+    def _back_to_select_mode(self) -> None:
+        """画完屏蔽框/撤销后回到"选择/移动"：点框=选中，空白拖=框选，不再误画新框。"""
+        try:
+            self.view.set_mask_mode(False)
+            self.view.set_line_mode(False)
+            self.view.set_area_mode(False)
+            if not self.act_select.isChecked():
+                self.act_select.setChecked(True)
+            else:
+                self.view.set_select_mode(True)
+        except Exception:                                # noqa: BLE001
+            pass
+
     # ------------------------------------------------------------ PLC / IO 卡通讯
     def open_comms_settings(self) -> None:
         """PLC / IO 卡通讯设置（Modbus TCP）。"""
@@ -4103,7 +4107,9 @@ class MainWindow(QMainWindow):
         self.recipe.masks = list(self.recipe.masks or [])
         self.recipe.masks.append([int(rect.x), int(rect.y), int(rect.w), int(rect.h)])
         self._sync_view()
-        self.statusBar().showMessage(f"已添加屏蔽框：{rect.w}x{rect.h}（共 {len(self.recipe.masks)} 个），框内像素不参与检测", 6000)
+        self._back_to_select_mode()
+        self.statusBar().showMessage(
+            f"已添加屏蔽框：{rect.w}x{rect.h}（共 {len(self.recipe.masks)} 个）—— 已回到选择/移动：点屏蔽框可拖动/缩放", 6000)
 
     def clear_masks(self) -> None:
         if not self.recipe.masks:
