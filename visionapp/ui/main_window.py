@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v85  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v86  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -796,7 +796,9 @@ class MainWindow(QMainWindow):
         rg.addWidget(QLabel("检测方式"), 1, 0)
         self.cb_rule_kind = QComboBox()
         for _k, _t in (("x", "X/水平方向"), ("y", "Y/垂直方向"), ("waviness", "参差度"),
-                       ("area", "面积"), ("baseline", "生成基准线")):
+                       ("area", "面积"), ("baseline", "生成基准线"),
+                       ("deskew_h", "角度纠偏-水平（两点连线转正为水平）"),
+                       ("deskew_v", "角度纠偏-垂直（两点连线转正为垂直）")):
             self.cb_rule_kind.addItem(_t, _k)
         rg.addWidget(self.cb_rule_kind, 1, 1, 1, 3)
 
@@ -1597,10 +1599,10 @@ class MainWindow(QMainWindow):
         """检测结果：备注 | 对象 | 基准 | 设计值 | 实测 | 判定结果，按 X/Y 分组。"""
         items = (data or {}).get("items") or {}
         rules = list(self.recipe.rules or [])
-        known = ("x", "y", "waviness", "area", "baseline")
+        known = ("x", "y", "waviness", "area", "baseline", "deskew_h", "deskew_v")
         groups = [("x", "X 方向距离"), ("y", "Y 方向距离"),
                   ("waviness", "参差度"), ("area", "面积"), ("baseline", "基准线"),
-                  (None, "其它")]
+                  ("deskew", "角度纠偏"), (None, "其它")]
         self.tbl.setRowCount(0)
         self.tbl.setVerticalHeaderLabels([])
 
@@ -1654,6 +1656,8 @@ class MainWindow(QMainWindow):
         for kind, title in groups:
             if kind is None:
                 idxs = [i for i, r in enumerate(rules, 1) if r.get("kind") not in known]
+            elif kind == "deskew":
+                idxs = [i for i, r in enumerate(rules, 1) if r.get("kind") in ("deskew_h", "deskew_v")]
             else:
                 idxs = [i for i, r in enumerate(rules, 1) if r.get("kind") == kind]
             if not idxs:
@@ -3136,7 +3140,7 @@ class MainWindow(QMainWindow):
     def _sync_rule_base_enabled(self) -> None:
         """面积/参差度不需要基准框；其它规则必须选。"""
         kind = str(self.cb_rule_kind.currentData() or "")
-        need = kind not in ("area", "waviness")
+        need = kind not in ("area", "waviness", "deskew_h", "deskew_v")
         self.cb_rule_base.setEnabled(need)
         self.cb_rule_base.setToolTip("" if need else "面积/参差度不需要基准框")
 
@@ -3153,7 +3157,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "基准线错误", "基准线为相邻的两个检测框（例如起始 1、结束 2）")
                 return
             base = ""
-        elif kind in ("area", "waviness"):
+        elif kind in ("area", "waviness", "deskew_h", "deskew_v"):
             base = ""
         elif not base:
             QMessageBox.warning(self, "缺少基准框", "需添加基准框对象")
@@ -3194,7 +3198,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_rules_label(self) -> None:
         names = {"x": "X方向", "y": "Y方向", "waviness": "参差度", "area": "面积",
-                 "baseline": "生成基准线"}
+                 "baseline": "生成基准线", "deskew_h": "角度纠偏-水平", "deskew_v": "角度纠偏-垂直"}
         rows = []
         for i, r in enumerate(self.recipe.rules or [], start=1):
             txt = f"#{i} {names.get(r.get('kind'), r.get('kind'))}  {r.get('from_no')}→{r.get('to_no')}"

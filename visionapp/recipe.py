@@ -431,6 +431,86 @@ class Pipeline:
                     for it in self.recipe.items
                 ]
 
+        # ---------------- 角度纠偏：用两个小框的抓取点定倾斜角，把画面转正 ----------------
+        _desk_rule = None
+        for _r in (self.recipe.rules or []):
+            if _r.get("kind") in ("deskew_h", "deskew_v"):
+                _desk_rule = _r
+                break
+        _desk_deg = None
+        if _desk_rule is not None:
+            try:
+                _bm = self._box_map(items)
+                _ia = _bm.get(int(_desk_rule.get("from_no", 0) or 0))
+                _ib = _bm.get(int(_desk_rule.get("to_no", 0) or 0))
+                if _ia is not None and _ib is not None:
+                    _pre = {}
+                    for _it in (_ia, _ib):
+                        _fn = REGISTRY.get(_it.type)
+                        if _fn is not None:
+                            _pre[_it.id] = _fn(frame, _it, _pre)
+                    _pa = self._pick_xy(_pre.get(_ia.id))
+                    _pb = self._pick_xy(_pre.get(_ib.id))
+                    if _pa is not None and _pb is not None:
+                        import math as _math
+
+                        _theta = _math.degrees(_math.atan2(_pb[1] - _pa[1], _pb[0] - _pa[0]))
+                        if _desk_rule.get("kind") == "deskew_h":
+                            _rot = _theta
+                        else:
+                            _rot = _theta + 90.0
+                        if abs(_rot) > 359.0:
+                            _rot -= 360.0
+                        _h, _w = frame.bgr.shape[:2]
+                        _M = cv2.getRotationMatrix2D((_w / 2.0, _h / 2.0), _rot, 1.0)
+                        _newbgr = cv2.warpAffine(frame.bgr, _M, (_w, _h),
+                                                 flags=cv2.INTER_LINEAR,
+                                                 borderMode=cv2.BORDER_REPLICATE)
+
+                        def _tf_pt(x, y):
+                            return (float(_M[0, 0] * x + _M[0, 1] * y + _M[0, 2]),
+                                    float(_M[1, 0] * x + _M[1, 1] * y + _M[1, 2]))
+
+                        def _rot_roi(_roi):
+                            if _roi is None:
+                                return None
+                            if _roi.is_line() and _roi.line:
+                                _x1, _y1, _x2, _y2 = _roi.line
+                                _a = _tf_pt(_x1, _y1)
+                                _b = _tf_pt(_x2, _y2)
+                                return Rect.from_line(_a[0], _a[1], _b[0], _b[1])
+                            _cs = [_tf_pt(_roi.x, _roi.y), _tf_pt(_roi.x + _roi.w, _roi.y),
+                                   _tf_pt(_roi.x + _roi.w, _roi.y + _roi.h), _tf_pt(_roi.x, _roi.y + _roi.h)]
+                            _xs = [q[0] for q in _cs]
+                            _ys = [q[1] for q in _cs]
+                            _nx, _ny = min(_xs), min(_ys)
+                            return Rect(int(round(_nx)), int(round(_ny)),
+                                        max(1, int(round(max(_xs) - _nx))),
+                                        max(1, int(round(max(_ys) - _ny))))
+
+                        _rot_items = []
+                        for _it in items:
+                            _nroi = _rot_roi(_it.roi)
+                            _p = dict(_it.params or {})
+                            _cells = _p.get("cells")
+                            if _cells:
+                                _new_cells = []
+                                for _c in _cells:
+                                    _cr = _rot_roi(Rect(int(_c[0]), int(_c[1]), int(_c[2]), int(_c[3])))
+                                    _new_cells.append([_cr.x, _cr.y, _cr.w, _cr.h])
+                                _p["cells"] = _new_cells
+                            _rot_items.append(replace(_it, roi=_nroi, params=_p))
+                        items = _rot_items
+                        _nmeta = dict(frame.meta)
+                        frame = Frame(_newbgr, index=frame.index, ts_ns=frame.ts_ns, meta=_nmeta)
+                        _desk_deg = float(_rot)
+                        self.last_deskew = {"angle": _desk_deg,
+                                            "kind": _desk_rule.get("kind"),
+                                            "from": _desk_rule.get("from_no"),
+                                            "to": _desk_rule.get("to_no")}
+            except Exception:                            # noqa: BLE001
+                _desk_deg = None
+
         self.last_items = list(items)      # 本帧实际用的 ROI（含跟踪平移）
         self.last_track = track_info
         t0 = time.perf_counter()
@@ -454,6 +534,25 @@ class Pipeline:
             ctx[item.id] = res
             if res.ok is False:
                 all_ok = False
+
+        if _desk_rule is not None:
+            try:
+                _di = list(self.recipe.rules or []).index(_desk_rule) + 1
+                _rid = f"rule{_di}"
+                if _desk_deg is not None:
+                    _tilt = _desk_deg if _desk_rule.get("kind") == "deskew_h" else _desk_deg - 90.0
+                    if _tilt > 90.0:
+                        _tilt -= 180.0
+                    elif _tilt < -90.0:
+                        _tilt += 180.0
+                    ctx[_rid] = ItemResult(_rid, "rule", ok=True, value=float(_tilt), unit="deg",
+                                           message=f"产品倾斜 {_tilt:+.2f}°，已转正（旋转 {_desk_deg:+.2f}°）")
+                else:
+                    ctx[_rid] = ItemResult(_rid, "rule", ok=False, value=None, unit="deg",
+                                           message="角度纠偏失败：两个取边点没抓到")
+                    all_ok = False
+            except Exception:                            # noqa: BLE001
+                pass
 
         # ---- 检测区域 + 定位模板校验（现场：模板/检测框都必须在检测区域内）----
         area = getattr(self.recipe, "detect_area", None)
