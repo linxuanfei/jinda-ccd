@@ -953,6 +953,8 @@ class MindVisionSource(FrameSource):
         self._grab_lock = None
         import threading as _threading
         self._sdk_lock = _threading.RLock()      # 所有 camera SDK 调用都串行，防并发崩溃
+        self.brightness = 0.0                     # 软件亮度（-100..100）
+        self.contrast = 1.0                       # 软件对比度（0.2..3.0）
         self._backend_kind = getattr(sdk, "kind", "") if sdk is not None else ""
         self._name = name or f"mindvision:{self.model or 'camera'}"
         self._info = SourceInfo(name=self._name, width=0, height=0,
@@ -1060,9 +1062,15 @@ class MindVisionSource(FrameSource):
         self._grab_thread = t
 
     def _sdk_grab(self, timeout_ms: int):
-        """统一 grab 入口：全程持锁，避免两个线程同时进 SDK。"""
+        """统一 grab 入口：全程持锁，避免两个线程同时进 SDK；出图后套用亮度/对比度。"""
         with self._sdk_lock:
-            return self._sdk.grab(self._handle, int(timeout_ms))
+            img = self._sdk.grab(self._handle, int(timeout_ms))
+        if img is not None and (abs(self.brightness) > 0.01 or abs(self.contrast - 1.0) > 0.01):
+            try:
+                img = cv2.convertScaleAbs(img, alpha=float(self.contrast), beta=float(self.brightness))
+            except Exception:                            # noqa: BLE001
+                pass
+        return img
 
     def latest(self):
         """取后台保留的最新一帧（只在后台取图线程活着时有效）。"""
@@ -1097,7 +1105,8 @@ class MindVisionSource(FrameSource):
                 self.fps = None                    # 这份 SDK 没这个导出，忽略
 
     def apply_tune(self, exposure_ms: float | None = None, gain: float | None = None,
-                   fps: float | None = None, trigger: str = "continuous") -> None:
+                   fps: float | None = None, trigger: str = "continuous",
+                   brightness: float | None = None, contrast: float | None = None) -> None:
         """界面调参用：相机已打开就真正下发，否则只记在对象上。"""
         if exposure_ms is not None:
             self.exposure_ms = float(exposure_ms)
@@ -1105,6 +1114,10 @@ class MindVisionSource(FrameSource):
             self.gain = float(gain)
         if fps is not None:
             self.fps = float(fps) or None
+        if brightness is not None:
+            self.brightness = float(brightness)
+        if contrast is not None:
+            self.contrast = float(contrast)
         old_trigger = self.trigger
         self.trigger = (trigger or self.trigger).lower()
         if self._handle is not None and self._sdk is not None:

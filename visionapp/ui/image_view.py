@@ -387,6 +387,7 @@ class ImageView(QGraphicsView):
     lineCreated = Signal(object)               # 用户画出一条线（线形 ROI）
     itemMenuRequested = Signal(str)            # 右键点了某个检测框（要弹菜单）
     areaCreated = Signal(object)               # 画出检测区域（黄色大框）
+    maskCreated = Signal(object)               # 画出屏蔽框（红色斜线框）
     locatorCreated = Signal(object)            # 画出定位模板框（青色）
     cellsEdited = Signal(str, object)          # (item_id, [[x,y,w,h], ...]) 小框被拖动/缩放
 
@@ -440,6 +441,8 @@ class ImageView(QGraphicsView):
         self._parent_rects: dict = {}             # 父框上一次的位置（算整体移动用）
         self._cell_of: dict[str, str] = {}       # 小框 key -> item_id
         self._area_mode = False                  # 画"检测区域"
+        self._mask_mode = False                  # 画屏蔽框
+        self._mask_items = []
         self._locator_mode = False               # 画"定位模板"框
         self._area_item = None                   # 检测区域黄框
         self._locator_item = None                # 定位模板青框
@@ -896,7 +899,36 @@ class ImageView(QGraphicsView):
         self._area_mode = bool(on)
         if on:
             self._locator_mode = False
+            self._mask_mode = False
         self.setCursor(Qt.CursorShape.CrossCursor if on else Qt.CursorShape.ArrowCursor)
+
+    def set_mask_mode(self, on: bool) -> None:
+        self._mask_mode = bool(on)
+        if on:
+            self._area_mode = False
+            self._locator_mode = False
+        self.setCursor(Qt.CursorShape.CrossCursor if on else Qt.CursorShape.ArrowCursor)
+
+    def set_mask_rects(self, rects: list) -> None:
+        """画屏蔽框：红色虚线 + 半透明红填充。"""
+        for it in getattr(self, "_mask_items", []) or []:
+            try:
+                self._scene.removeItem(it)
+            except Exception:                        # noqa: BLE001
+                pass
+        self._mask_items = []
+        from ..qtcompat import QGraphicsRectItem, QPen, QColor, QBrush
+        for rr in rects or []:
+            try:
+                x, y, w, h = [float(v) for v in rr[:4]]
+            except Exception:                        # noqa: BLE001
+                continue
+            item = QGraphicsRectItem(QRectF(x, y, w, h))
+            item.setPen(QPen(QColor(255, 60, 60), 2, Qt.PenStyle.DashLine))
+            item.setBrush(QBrush(QColor(255, 0, 0, 70)))
+            item.setZValue(17)
+            self._scene.addItem(item)
+            self._mask_items.append(item)
 
     def set_locator_mode(self, on: bool) -> None:
         self._locator_mode = bool(on)
@@ -1244,6 +1276,12 @@ class ImageView(QGraphicsView):
                 event.accept()
                 return
             if r.width() > 4 and r.height() > 4:
+                if self._mask_mode:
+                    self._mask_mode = False
+                    self.setCursor(Qt.CursorShape.ArrowCursor)
+                    self.maskCreated.emit(Rect(int(r.x()), int(r.y()), int(r.width()), int(r.height())))
+                    event.accept()
+                    return
                 if self._area_mode:
                     self._area_mode = False
                     self.setCursor(Qt.CursorShape.ArrowCursor)

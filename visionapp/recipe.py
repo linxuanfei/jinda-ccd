@@ -28,6 +28,7 @@ class Recipe:
     locator: dict[str, Any] = field(default_factory=dict)  # 定位模板：{rect, path, score(1~99)}
     rules: list[dict] = field(default_factory=list)        # 规则设定
     frame_width: int = 0                       # 画框时画面的宽度（分辨率变化时按比例缩放）
+    masks: list[list[int]] = field(default_factory=list)   # 屏蔽框 [x,y,w,h]：框内像素不参与检测
 
     # ---------------------------------------------------------------- 序列化
     @classmethod
@@ -56,6 +57,7 @@ class Recipe:
             locator=dict(data.get("locator") or {}),
             calibration=Calibration.from_dict(data.get("calibration")),
             frame_width=int(data.get("frame_width", 0) or 0),
+            masks=[list(x) for x in (data.get("masks") or [])],
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -69,6 +71,7 @@ class Recipe:
             "locator": dict(self.locator or {}),
             "rules": list(self.rules or []),
             "frame_width": int(self.frame_width or 0),
+            "masks": [list(x) for x in (self.masks or [])],
             "items": [
                 {
                     "id": it.id,
@@ -104,6 +107,9 @@ class Recipe:
             if it.params.get("cells"):
                 it.params["cells"] = [[c[0] * k, c[1] * k, c[2] * k, c[3] * k]
                                       for c in it.params["cells"]]
+        self.masks = [[int(round(c[0] * k)), int(round(c[1] * k)),
+                       max(1, int(round(c[2] * k))), max(1, int(round(c[3] * k)))]
+                      for c in (self.masks or [])]
         if self.detect_area is not None:
             self.detect_area = Rect(int(round(self.detect_area.x * k)),
                                     int(round(self.detect_area.y * k)),
@@ -381,6 +387,10 @@ class Pipeline:
     def run(self, frame: Frame, annotate: bool = True) -> tuple[PipelineResult, np.ndarray | None]:
         import time
         # 调试/界面用：记录本帧实际使用的 items（含跟踪平移后的 ROI）与偏移
+        try:
+            frame.meta["masks"] = [list(mm) for mm in (self.recipe.masks or [])]
+        except Exception:                                # noqa: BLE001
+            pass
         self.last_items = list(self.recipe.items)
         self.last_track = None
 

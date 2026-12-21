@@ -5,11 +5,13 @@
 """
 from __future__ import annotations
 
+import json
+import os
 from typing import Any
 
 from ..qtcompat import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
-    QGroupBox, QHBoxLayout, QLabel, QSpinBox, QVBoxLayout,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+    QGroupBox, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout,
 )
 
 TRIGGER_ITEMS = [("连续采集", "continuous"), ("硬件触发", "hardware"), ("软件触发", "software")]
@@ -119,7 +121,29 @@ class CameraSettingsDialog(QDialog):
         self.sp_fps.setDecimals(1)
         self.sp_fps.setValue(float(cur.get("fps") or 0.0))
         fl3.addRow("帧率 Hz（0=不限制）", self.sp_fps)
+        self.sp_bright = QDoubleSpinBox()
+        self.sp_bright.setRange(-100.0, 100.0)
+        self.sp_bright.setDecimals(0)
+        self.sp_bright.setValue(float(cur.get("brightness") or 0.0))
+        fl3.addRow("亮度（-100 ~ 100）", self.sp_bright)
+        self.sp_contrast = QDoubleSpinBox()
+        self.sp_contrast.setRange(0.2, 3.0)
+        self.sp_contrast.setSingleStep(0.05)
+        self.sp_contrast.setDecimals(2)
+        self.sp_contrast.setValue(float(cur.get("contrast") or 1.0))
+        fl3.addRow("对比度（0.2 ~ 3.0）", self.sp_contrast)
         root.addWidget(g_exp)
+
+        row_pf = QHBoxLayout()
+        btn_save = QPushButton("保存参数到文件…")
+        btn_save.setToolTip("把整套相机参数（触发/分辨率/曝光/增益/帧率/亮度/对比度）存成 .json 模板")
+        btn_save.clicked.connect(self._save_params_file)
+        btn_load = QPushButton("从文件导入参数…")
+        btn_load.setToolTip("数据丢失或换机时，直接导入之前保存的相机参数模板")
+        btn_load.clicked.connect(self._load_params_file)
+        row_pf.addWidget(btn_save)
+        row_pf.addWidget(btn_load)
+        root.addLayout(row_pf)
 
         self.sp_exp_ms.valueChanged.connect(lambda v: self._sync_us(v * 1000.0, source="ms"))
         self.sp_exp_us.valueChanged.connect(lambda v: self._sync_us(v / 1000.0, source="us"))
@@ -146,6 +170,51 @@ class CameraSettingsDialog(QDialog):
             self.sp_h.setValue(h)
         self.sp_w.setEnabled(not (w and h) or True)
 
+    def _save_params_file(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "保存相机参数模板", "相机参数模板.json", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self.values(), f, ensure_ascii=False, indent=2)
+            self.setWindowTitle("相机设置（迈德威视） —— 已保存参数模板")
+        except Exception as exc:                         # noqa: BLE001
+            self.setWindowTitle(f"相机设置（保存失败：{exc}）")
+
+    def _load_params_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "导入相机参数模板", "", "JSON (*.json);;所有文件 (*.*)")
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                d = json.load(f)
+        except Exception as exc:                         # noqa: BLE001
+            self.setWindowTitle(f"相机设置（导入失败：{exc}）")
+            return
+        self._apply_values_to_ui(d)
+
+    def _apply_values_to_ui(self, d: dict[str, Any]) -> None:
+        i = self.cb_trigger.findData(str(d.get("trigger") or "continuous"))
+        if i >= 0:
+            self.cb_trigger.setCurrentIndex(i)
+        for key, sp in (("width", self.sp_w), ("height", self.sp_h)):
+            try:
+                if d.get(key):
+                    sp.setValue(int(d[key]))
+            except Exception:                            # noqa: BLE001
+                pass
+        try:
+            self.ck_auto.setChecked(bool(d.get("auto_exposure", False)))
+            self.sp_exp_ms.setValue(float(d.get("exposure_ms") or 0.3))
+            self.sp_gain.setValue(float(d.get("gain") or 1.0))
+            self.sp_fps.setValue(float(d.get("fps") or 0.0))
+            self.sp_bright.setValue(float(d.get("brightness") or 0.0))
+            self.sp_contrast.setValue(float(d.get("contrast") or 1.0))
+        except Exception:                                # noqa: BLE001
+            pass
+
     def values(self) -> dict[str, Any]:
         return {
             "trigger": self.cb_trigger.currentData(),
@@ -155,4 +224,6 @@ class CameraSettingsDialog(QDialog):
             "exposure_ms": float(self.sp_exp_ms.value()),
             "gain": float(self.sp_gain.value()),
             "fps": float(self.sp_fps.value()),
+            "brightness": float(self.sp_bright.value()),
+            "contrast": float(self.sp_contrast.value()),
         }

@@ -388,6 +388,17 @@ def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResu
         if mode == "light":                    # 暗斑块 = 区间之外
             mask = cv2.bitwise_not(mask)
 
+    # 屏蔽框：框内像素一律不参与检测（现场圈掉不需要看的区域）
+    try:
+        for _mm in (frame.meta.get("masks") or []):
+            _mx, _my, _mw, _mh = [int(v) for v in _mm[:4]]
+            _lx0, _ly0 = max(0, _mx - ox), max(0, _my - oy)
+            _lx1 = min(mask.shape[1], _mx + _mw - ox)
+            _ly1 = min(mask.shape[0], _my + _mh - oy)
+            if _lx1 > _lx0 and _ly1 > _ly0:
+                mask[_ly0:_ly1, _lx0:_lx1] = 0
+    except Exception:                                # noqa: BLE001
+        pass
     ksize = int(p.get("morph_kernel", 3))
     if ksize > 0:
         kernel = np.ones((ksize, ksize), np.uint8)

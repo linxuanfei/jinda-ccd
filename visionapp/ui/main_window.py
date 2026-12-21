@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v84  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v85  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -501,6 +501,13 @@ class MainWindow(QMainWindow):
         self.act_box_settings.triggered.connect(self.open_box_settings)
         tb2.addAction(self.act_box_settings)
         self._edit_actions.append(self.act_box_settings)
+        self.act_mask_draw = QAction("画屏蔽框", self)
+        self.act_mask_draw.setToolTip("画一个屏蔽框：框内像素不参与检测（可画多个）")
+        self.act_mask_draw.triggered.connect(self.start_mask_draw)
+        tb2.addAction(self.act_mask_draw)
+        self.act_mask_clear = QAction("清除屏蔽框", self)
+        self.act_mask_clear.triggered.connect(self.clear_masks)
+        tb2.addAction(self.act_mask_clear)
         # 删除框 / 全部选中 / 全部删除 也要登录后才能用
         self._edit_actions.extend([self.act_del_box, self.act_del_all])   # 全选不限权限
 
@@ -990,6 +997,8 @@ class MainWindow(QMainWindow):
                 lambda rect, i=idx: self._on_area_created(rect) if i == self.active else None)
             tile.view.locatorCreated.connect(
                 lambda rect, i=idx: self._on_locator_created(rect) if i == self.active else None)
+            tile.view.maskCreated.connect(
+                lambda rect, i=idx: self._on_mask_created(rect) if i == self.active else None)
             tile.view.itemMenuRequested.connect(
                 lambda key, i=idx: self._defer_item_menu(key, i))
             tile.view.trackCreated.connect(
@@ -1080,7 +1089,7 @@ class MainWindow(QMainWindow):
         self._sync_view()
         self._refresh_calib_label()
 
-        self.setWindowTitle("JD.vision   v84  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v85  (2026-12-21)")
         errors = self.manager.open_all()
         for e in errors:
             self.statusBar().showMessage(f"机位打开失败：{e}", 8000)
@@ -1414,6 +1423,8 @@ class MainWindow(QMainWindow):
             "width": int(getattr(src, "native_width", 0) or 0),
             "height": int(getattr(src, "native_height", 0) or 0),
             "auto_exposure": bool(getattr(src, "auto_exposure", False)),
+            "brightness": float(getattr(src, "brightness", 0.0) or 0.0),
+            "contrast": float(getattr(src, "contrast", 1.0) or 1.0),
         }
         nw = int(getattr(src, "native_width", 0) or cur["width"] or 2448)
         nh = int(getattr(src, "native_height", 0) or cur["height"] or 2048)
@@ -1432,7 +1443,9 @@ class MainWindow(QMainWindow):
             except Exception:                            # noqa: BLE001
                 pass
             src.apply_tune(exposure_ms=v["exposure_ms"], gain=v["gain"], fps=v["fps"],
-                           trigger=v["trigger"])
+                           trigger=v["trigger"],
+                           brightness=v.get("brightness", 0.0),
+                           contrast=v.get("contrast", 1.0))
             msgs.append("触发/曝光/增益已下发")
         except Exception as exc:                         # noqa: BLE001
             self.statusBar().showMessage(f"相机参数下发失败：{exc}", 8000)
@@ -1448,7 +1461,9 @@ class MainWindow(QMainWindow):
         cfg = dict(getattr(st.cfg, "source", {}) or {})
         cfg.update({"trigger": v["trigger"], "exposure_ms": v["exposure_ms"],
                     "gain": v["gain"], "fps": v["fps"],
-                    "width": v["width"], "height": v["height"]})
+                    "width": v["width"], "height": v["height"],
+                    "brightness": v.get("brightness", 0.0),
+                    "contrast": v.get("contrast", 1.0)})
         st.cfg.source = cfg
         self.settings.set("last_source", cfg)
         _i = self.cb_trigger.findData(v["trigger"])
@@ -1936,6 +1951,13 @@ class MainWindow(QMainWindow):
         sp_score.setToolTip("匹配阈值：1 = 最容易匹配（灵敏度最高），99 = 最严格")
         form.addRow("匹配阈值（1 最低 ~ 99 最高）", sp_score)
 
+        cb_rot = QComboBox()
+        cb_rot.addItem("不旋转", 0)
+        cb_rot.addItem("水平旋转 90°", 1)
+        cb_rot.addItem("垂直旋转 90°", 2)
+        cb_rot.setToolTip("把选中检测框绕中心旋转 90°（宽高互换）；旋转后会清掉已分的小框")
+        form.addRow("画框旋转（ROI）", cb_rot)
+
         outer.addLayout(form)
         outer.addStretch(1)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
@@ -1955,6 +1977,14 @@ class MainWindow(QMainWindow):
             chosen.params["inset_r"] = int(sp_lr.value())
             chosen.params["inset_t"] = int(sp_tb.value())
             chosen.params["inset_b"] = int(sp_tb.value())
+            _rot = int(cb_rot.currentData() or 0)
+            if _rot and chosen.roi is not None and not chosen.roi.is_line():
+                _r = chosen.roi
+                _cx, _cy = _r.x + _r.w / 2.0, _r.y + _r.h / 2.0
+                _nw, _nh = _r.h, _r.w
+                chosen.roi = Rect(int(round(_cx - _nw / 2.0)), int(round(_cy - _nh / 2.0)), _nw, _nh)
+                chosen.params["cells"] = []
+                chosen.params["_rot_dir"] = "H" if _rot == 1 else "V"
             try:
                 self.list_items.setCurrentRow(self.recipe.items.index(chosen))
             except ValueError:
@@ -3284,6 +3314,16 @@ class MainWindow(QMainWindow):
                 _, bw = cv2.threshold(gray, max(0, min(255, lo)), 255, cv2.THRESH_BINARY_INV)
             # 红色半透明覆盖选中像素（现场最直观）
             # 现场要求：红色 = 被阈值排除掉的像素（白抓取时黑色部被盖红，反之亦然）
+            for _mm in (self.recipe.masks or []):
+                try:
+                    _mx, _my, _mw, _mh = [int(v) for v in _mm[:4]]
+                    _lx0, _ly0 = max(0, _mx - x), max(0, _my - y)
+                    _lx1 = min(bw.shape[1], _mx + _mw - x)
+                    _ly1 = min(bw.shape[0], _my + _mh - y)
+                    if _lx1 > _lx0 and _ly1 > _ly0:
+                        bw[_ly0:_ly1, _lx0:_lx1] = 0       # 屏蔽框内不参与
+                except Exception:                        # noqa: BLE001
+                    pass
             mask = bw <= 0           # 红色 = 被阈值排除的像素（要抓的地方保持原样）
             if mask.any():
                 _tinted += int(mask.sum())
@@ -3717,6 +3757,10 @@ class MainWindow(QMainWindow):
             for it in self.recipe.items:
                 it.params["cells"] = [_clamp_cell(c, fw, fh) for c in (it.params.get("cells") or [])]
         self.view.set_extra_rects(self.recipe.detect_area, loc_rect)
+        try:
+            self.view.set_mask_rects(self.recipe.masks)
+        except Exception:                                # noqa: BLE001
+            pass
         # 当前检测项的小框（有就画出来，可单独拖）
         cur = self._current_item()
         if cur is not None:
@@ -3926,6 +3970,30 @@ class MainWindow(QMainWindow):
         self.recipe.detect_area = rect
         self.statusBar().showMessage(f"检测区域已设置：{rect.w}x{rect.h}（黄色框），检测框/定位模板都要在里面", 7000)
         self._sync_view()
+
+    # ---------------------------------------------------------------- 屏蔽框
+    def start_mask_draw(self) -> None:
+        """点【画屏蔽框】后在画面上拖一个矩形：框内像素不参与检测。"""
+        if getattr(self, "act_select", None) is not None:
+            self.act_select.setChecked(False)
+        self.view.set_mask_mode(True)
+        self.statusBar().showMessage("请在画面上拖出【屏蔽框】（红框），框内像素不参与检测", 8000)
+
+    def _on_mask_created(self, rect: Rect) -> None:
+        self._push_undo()
+        self.recipe.masks = list(self.recipe.masks or [])
+        self.recipe.masks.append([int(rect.x), int(rect.y), int(rect.w), int(rect.h)])
+        self._sync_view()
+        self.statusBar().showMessage(f"已添加屏蔽框：{rect.w}x{rect.h}（共 {len(self.recipe.masks)} 个），框内像素不参与检测", 6000)
+
+    def clear_masks(self) -> None:
+        if not self.recipe.masks:
+            self.statusBar().showMessage("当前没有屏蔽框", 3000)
+            return
+        self._push_undo()
+        self.recipe.masks = []
+        self._sync_view()
+        self.statusBar().showMessage("已清除全部屏蔽框", 4000)
 
     def _on_locator_created(self, rect: Rect) -> None:
         self._push_undo()
