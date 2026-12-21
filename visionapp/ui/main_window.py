@@ -56,8 +56,8 @@ OP_SCHEMA: dict[str, list[tuple[str, str, Any, str]]] = {
         ("threshold_low", "int", 111, "下阈值（区间，1~254；与上阈值一起用）"),
         ("threshold_high", "int", 255, "上阈值（区间，1~254）"),
         ("threshold", "int", 128, "单阈值（仅当上下阈值都留空时生效）"),
-        ("min_width", "int", 0, "最小宽度（像素）"),
-        ("min_height", "int", 0, "最小高度（像素）"),
+        ("min_width", "int", 2, "最小宽度（像素）"),
+        ("min_height", "int", 2, "最小高度（像素）"),
             ("pick_zone",
          "choice:白色中上,黑色中上,白色中下,黑色中下,白色左侧,白色右侧,黑色左侧,黑色右侧,白色顶部,黑色顶部,白色底部,黑色底部,中心",
          "白色中上",
@@ -67,8 +67,8 @@ OP_SCHEMA: dict[str, list[tuple[str, str, Any, str]]] = {
         ("show_mask", "choice:off,on", "off", "显示阈值屏蔽区（红色=被排除的像素）"),
         ("blur", "int", 0, "高斯模糊核（0=不做）"),
         ("morph_kernel", "int", 0, "形态学核（0=不做）"),
-        ("min_area", "float", 0.0, "最小面积（0=不过滤）"),
-        ("max_area", "float", 1000000000.0, "最大面积"),
+        ("min_area", "float", 25.0, "最小面积（0=不过滤）"),
+        ("max_area", "float", 99999.0, "最大面积"),
     ],
     "distance_pp": [
         ("from_item", "item_choice", "", "起始检测框（从第几号框量）"),
@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v94  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v95  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 

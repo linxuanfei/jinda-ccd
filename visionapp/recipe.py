@@ -52,16 +52,19 @@ class Recipe:
             if _it.type == "find_blobs":
                 _p = _it.params or {}
                 try:
-                    if (float(_p.get("min_area", 0) or 0) == 500.0
-                            and float(_p.get("max_area", 0) or 0) == 50000.0
-                            and float(_p.get("blur", 0) or 0) == 5.0
-                            and float(_p.get("morph_kernel", 0) or 0) == 5.0):
-                        _p["min_area"] = 0.0
-                        _p["max_area"] = 1e9
+                    _ma = float(_p.get("min_area", 0) or 0)
+                    _xa = float(_p.get("max_area", 0) or 0)
+                    _bl = float(_p.get("blur", 0) or 0)
+                    _mo = float(_p.get("morph_kernel", 0) or 0)
+                    # 旧默认（500/50000/5/5）或上一版默认（0/1e9/0/0）→ 统一改成新默认
+                    if ((_ma == 500.0 and _xa == 50000.0 and _bl == 5.0 and _mo == 5.0)
+                            or (_ma == 0.0 and _xa == 1e9 and _bl == 0.0 and _mo == 0.0)):
+                        _p["min_area"] = 25.0
+                        _p["max_area"] = 99999.0
                         _p["blur"] = 0
                         _p["morph_kernel"] = 0
-                        _p["min_width"] = 0
-                        _p["min_height"] = 0
+                        _p["min_width"] = 2
+                        _p["min_height"] = 2
                 except Exception:                        # noqa: BLE001
                     pass
         return cls(
