@@ -46,6 +46,24 @@ class Recipe:
                     station=int(raw.get("station", data.get("station", 1))),
                 )
             )
+        # 老配方里的 find_blobs 默认过滤太重（min_area=500 / blur=5 / morph=5），
+        # 会把小斑点全过滤掉 → "没抓到斑块"。检测到是旧默认值就自动放宽。
+        for _it in items:
+            if _it.type == "find_blobs":
+                _p = _it.params or {}
+                try:
+                    if (float(_p.get("min_area", 0) or 0) == 500.0
+                            and float(_p.get("max_area", 0) or 0) == 50000.0
+                            and float(_p.get("blur", 0) or 0) == 5.0
+                            and float(_p.get("morph_kernel", 0) or 0) == 5.0):
+                        _p["min_area"] = 0.0
+                        _p["max_area"] = 1e9
+                        _p["blur"] = 0
+                        _p["morph_kernel"] = 0
+                        _p["min_width"] = 0
+                        _p["min_height"] = 0
+                except Exception:                        # noqa: BLE001
+                    pass
         return cls(
             name=data.get("name", "untitled"),
             station=int(data.get("station", 1)),
@@ -592,8 +610,12 @@ class Pipeline:
         try:
             if not self._apply_rules(items, ctx):
                 all_ok = False
-        except Exception:                                # noqa: BLE001
-            pass
+        except Exception as _exc:                        # noqa: BLE001
+            import traceback as _traceback
+            ctx["__rules_error__"] = ItemResult(
+                "__rules_error__", "rule", ok=False,
+                message=f"规则计算出错：{_exc} | {_traceback.format_exc()[-300:]}")
+            all_ok = False
         result = PipelineResult(frame.index, ctx, all_ok, elapsed, track=track_info)
         img = draw_overlays(frame, result) if annotate else None
         return result, img

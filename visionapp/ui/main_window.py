@@ -56,8 +56,8 @@ OP_SCHEMA: dict[str, list[tuple[str, str, Any, str]]] = {
         ("threshold_low", "int", 111, "下阈值（区间，1~254；与上阈值一起用）"),
         ("threshold_high", "int", 255, "上阈值（区间，1~254）"),
         ("threshold", "int", 128, "单阈值（仅当上下阈值都留空时生效）"),
-        ("min_width", "int", 2, "最小宽度（像素）"),
-        ("min_height", "int", 2, "最小高度（像素）"),
+        ("min_width", "int", 0, "最小宽度（像素）"),
+        ("min_height", "int", 0, "最小高度（像素）"),
             ("pick_zone",
          "choice:白色中上,黑色中上,白色中下,黑色中下,白色左侧,白色右侧,黑色左侧,黑色右侧,白色顶部,黑色顶部,白色底部,黑色底部,中心",
          "白色中上",
@@ -65,10 +65,10 @@ OP_SCHEMA: dict[str, list[tuple[str, str, Any, str]]] = {
         ("pick_offset", "float", 0.0, "抓取位置·额外偏移像素（0=正好在边界）"),
         ("show_pick", "choice:off,on", "off", "画出抓取点（调抓取位置时开）"),
         ("show_mask", "choice:off,on", "off", "显示阈值屏蔽区（红色=被排除的像素）"),
-        ("blur", "int", 5, "高斯模糊核（0=不做）"),
-        ("morph_kernel", "int", 5, "形态学核（0=不做）"),
-        ("min_area", "float", 500.0, "最小面积"),
-        ("max_area", "float", 50000.0, "最大面积"),
+        ("blur", "int", 0, "高斯模糊核（0=不做）"),
+        ("morph_kernel", "int", 0, "形态学核（0=不做）"),
+        ("min_area", "float", 0.0, "最小面积（0=不过滤）"),
+        ("max_area", "float", 1000000000.0, "最大面积"),
     ],
     "distance_pp": [
         ("from_item", "item_choice", "", "起始检测框（从第几号框量）"),
@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v93  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v94  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -421,8 +421,6 @@ class MainWindow(QMainWindow):
         self.act_login.triggered.connect(self.open_security)
         tb.addAction(self.act_login)
         menu_admin = QMenu(btn_admin)
-        a_mgr = menu_admin.addAction("配方管理…", self.open_recipe_manager)
-        self._edit_actions.append(a_mgr)   # 配方管理也要管理员
         a_cam = menu_admin.addAction("相机…", self.open_source_dialog)
         a_rec = menu_admin.addAction("记录设置…", self.open_record_settings)
         a_out = menu_admin.addAction("输出/报警…", self.open_output_settings)
@@ -846,7 +844,12 @@ class MainWindow(QMainWindow):
         self.lbl_rules.setFont(_f)
         self.lbl_rules.setMinimumHeight(26)
         self.lbl_rules.setWordWrap(True)
-        rg.addWidget(self.lbl_rules, 8, 0, 1, 4)
+        self.rules_scroll = QScrollArea()
+        self.rules_scroll.setWidgetResizable(True)
+        self.rules_scroll.setMinimumHeight(70)
+        self.rules_scroll.setMaximumHeight(140)
+        self.rules_scroll.setWidget(self.lbl_rules)
+        rg.addWidget(self.rules_scroll, 8, 0, 1, 4)
         self.cb_rule_kind.currentIndexChanged.connect(lambda _i: self._sync_rule_base_enabled())
         self.cb_pick_dir.currentTextChanged.connect(self._on_pick_dir_changed)
         rv.addWidget(self.box_rule)
@@ -1665,6 +1668,10 @@ class MainWindow(QMainWindow):
         if not rules:
             return                                       # 新建模板：结果表保持空白
 
+        _e = items.get("__rules_error__")
+        if _e:
+            self._diag(f"规则计算出错：{_e.get('message')}")
+
         seq = 0
         for kind, title in groups:
             if kind is None:
@@ -1692,6 +1699,11 @@ class MainWindow(QMainWindow):
                 if k in ("x", "y") and base.upper().startswith("L"):
                     for no in range(min(fno, tno), max(fno, tno) + 1):
                         res = items.get(f"rule{i}_{no}") or {}
+                        if not res:
+                            _rr = items.get(f"rule{i}") or {}
+                            if _rr:
+                                res = {"kind": _rr.get("kind"), "value": None,
+                                       "ok": _rr.get("ok"), "message": _rr.get("message")}
                         seq += 1
                         val = res.get("value")
                         add_row(note, f"{no}", base, design,
@@ -1707,6 +1719,9 @@ class MainWindow(QMainWindow):
                             "-" if val is None else f"{float(val):.3f}",
                             {True: "OK", False: "NG", None: "-"}.get(res.get("ok"), "-"),
                             res.get("ok"), str(seq), str(res.get("message") or ""))
+        if _e:
+            seq += 1
+            add_row("规则异常", "", "", "", "-", "NG", False, str(seq), str(_e.get("message") or ""))
 
     def open_source_dialog(self) -> None:
         """换相机。
@@ -3229,6 +3244,10 @@ class MainWindow(QMainWindow):
                 txt += f"  备注:{r.get('note')}"
             rows.append(txt)
         self.lbl_rules.setText("规则：\n" + "\n".join(rows) if rows else "规则：（空）")
+        try:
+            self.lbl_rules.adjustSize()
+        except Exception:                            # noqa: BLE001
+            pass
 
     def _on_detect_threshold_live(self) -> None:
         """拖动阈值滑条：立即作用于当前框（没有当前框就作用于全部框），并刷新画面。"""
@@ -3387,11 +3406,11 @@ class MainWindow(QMainWindow):
                     _pk = pick_for_contour(c, zone_now, x, y)
                     if _pk is not None:
                         _px, _py = int(round(_pk[0])), int(round(_pk[1]))
-                        # 白色底上红细线看不清：先黑 5px 打底，再红 2px
-                        cv2.line(img, (_px - 14, _py), (_px + 14, _py), (0, 0, 0), 5)
-                        cv2.line(img, (_px, _py - 14), (_px, _py + 14), (0, 0, 0), 5)
-                        cv2.line(img, (_px - 14, _py), (_px + 14, _py), (0, 0, 255), 2)
-                        cv2.line(img, (_px, _py - 14), (_px, _py + 14), (0, 0, 255), 2)
+                        # 十字改小（±7px，1px 细线），不挡抓取位置
+                        cv2.line(img, (_px - 7, _py), (_px + 7, _py), (0, 0, 0), 3)
+                        cv2.line(img, (_px, _py - 7), (_px, _py + 7), (0, 0, 0), 3)
+                        cv2.line(img, (_px - 7, _py), (_px + 7, _py), (0, 0, 255), 1)
+                        cv2.line(img, (_px, _py - 7), (_px, _py + 7), (0, 0, 255), 1)
                         try:
                             self._last_preview_pick = (_px, _py)
                         except Exception:                # noqa: BLE001
@@ -4006,10 +4025,9 @@ class MainWindow(QMainWindow):
         self._sync_view()          # 先让线/框立刻显示
         QTimer.singleShot(0, lambda: self._refresh_item_list(select=self._current_index()))
         ln = rect.line or (0, 0, 0, 0)
-        # 保持"画直线"模式：可以接着画第二根、第三根；想调整就点【选择/移动】或按 Esc
-        self.view.set_line_mode(True)
+        self._back_to_select_mode()     # 画完一根就回到选择/移动，可直接点选/拖动它
         self.statusBar().showMessage(
-            f"{item.id} 已画直线 ({ln[0]},{ln[1]})→({ln[2]},{ln[3]})；可继续画下一根（按 Esc 或点【选择/移动】退出）", 6000)
+            f"{item.id} 已画直线 ({ln[0]},{ln[1]})→({ln[2]},{ln[3]})；已回到选择/移动（点线可选中）", 6000)
 
     def draw_track_roi(self) -> None:
         """进入"画跟踪框"模式：在画面上拖一个框，框住产品上稳定的特征。"""

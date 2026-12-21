@@ -771,6 +771,9 @@ class ImageView(QGraphicsView):
             item = LineRoiItem("__pick__", ln, theme.color("accent.cyan"), self)
             item.setZValue(9)
             item.setPen(_pen(theme.color("accent.cyan"), 2))
+            item._locked = True
+            item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            item.setAcceptHoverEvents(False)
             self._scene.addItem(item)
             self._pick_items.append(item)
 
@@ -790,11 +793,17 @@ class ImageView(QGraphicsView):
                 bg = LineRoiItem("__ptbg__", ln, "#000000", self)
                 bg.setZValue(11)
                 bg.setPen(_pen("#000000", 5))
+                bg._locked = True
+                bg.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+                bg.setAcceptHoverEvents(False)
                 self._scene.addItem(bg)
                 self._pick_pts.append(bg)
                 it = LineRoiItem("__pt__", ln, theme.color("state.ng"), self)
                 it.setZValue(12)
                 it.setPen(_pen(theme.color("state.ng"), 2))
+                it._locked = True
+                it.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+                it.setAcceptHoverEvents(False)
                 self._scene.addItem(it)
                 self._pick_pts.append(it)
 
@@ -1011,6 +1020,31 @@ class ImageView(QGraphicsView):
             r = rect.normalized()
             self.roiEdited.emit(key, Rect(int(r.x()), int(r.y()), int(r.width()), int(r.height())))
 
+    def _line_near(self, scene_pos, tol_px: float = 9.0):
+        """找离鼠标最近的直线（容差 9 屏幕像素），方便点中细线。"""
+        import math
+        z = max(0.05, float(self.transform().m11() or 1.0))
+        bd = float(tol_px) / z
+        best = None
+        px, py = scene_pos.x(), scene_pos.y()
+        for k, li in self._lines.items():
+            try:
+                ln = li.line()
+                x1, y1, x2, y2 = ln.x1(), ln.y1(), ln.x2(), ln.y2()
+            except Exception:                            # noqa: BLE001
+                continue
+            dx, dy = x2 - x1, y2 - y1
+            seg2 = dx * dx + dy * dy
+            if seg2 <= 0:
+                d = math.hypot(px - x1, py - y1)
+            else:
+                t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / seg2))
+                d = math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+            if d <= bd:
+                bd = d
+                best = k
+        return best
+
     def mousePressEvent(self, event) -> None:      # noqa: N802
         if event.button() == Qt.MouseButton.RightButton:
             self._rb_press = QPointF(event.pos())
@@ -1067,6 +1101,17 @@ class ImageView(QGraphicsView):
         if event.button() == Qt.MouseButton.LeftButton:
             scene_pos = self.mapToScene(event.pos())
             hit = self._scene.itemAt(scene_pos, self.transform())
+            if getattr(hit, "_locked", False) or not isinstance(hit, (RoiItem, LineRoiItem)):
+                for _cand in self._scene.items(scene_pos):
+                    if getattr(_cand, "_locked", False):
+                        continue
+                    if isinstance(_cand, (RoiItem, LineRoiItem)):
+                        hit = _cand
+                        break
+            if not isinstance(hit, (RoiItem, LineRoiItem)):
+                _lk = self._line_near(scene_pos)
+                if _lk is not None:
+                    hit = self._lines.get(_lk) or hit
             if isinstance(hit, (RoiItem, LineRoiItem)):
                 mods = event.modifiers()
                 if mods & Qt.KeyboardModifier.ControlModifier:
@@ -1156,7 +1201,7 @@ class ImageView(QGraphicsView):
             self._sel_rubber.setRect(QRectF(self._sel_start, cur).normalized())
             try:
                 box = self._sel_rubber.rect().normalized()
-                picked = [k for k, it in self._rois.items()
+                picked = [k for k, it in (list(self._rois.items()) + list(self._lines.items()))
                           if box.intersects(it.sceneBoundingRect())]
                 if cur.x() >= self._sel_start.x():
                     base = [k for k in (getattr(self, "_sel_base", None) or [])
@@ -1260,8 +1305,8 @@ class ImageView(QGraphicsView):
             self._sel_start = None
             picked: list[str] = []
             ctrl = getattr(self, "_last_modifiers", None)
-            # 框选只选矩形框；直线必须单独点击（否则拉一个框选就把整条线选中）
-            for key, item in self._rois.items():
+            # 框选：检测框 + 直线一起选（框住线也选中它）
+            for key, item in list(self._rois.items()) + list(self._lines.items()):
                 if box.intersects(item.sceneBoundingRect()) and key not in picked:
                     picked.append(key)
             # 现场约定：左键从左往右划 = 选中；从右往左划 = 取消选中
