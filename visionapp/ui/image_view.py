@@ -117,7 +117,7 @@ class RoiItem(QGraphicsRectItem):
             self._start_scene = QPointF(event.scenePos())
             self._start_rect = QRectF(self.rect())
             self._drag_mode = None
-            self._view.set_active_roi(self.key)
+            self._view.add_selection(self.key)
             event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton:
@@ -136,7 +136,7 @@ class RoiItem(QGraphicsRectItem):
             else:
                 self._drag_mode = None
             event.accept()
-            self._view.set_active_roi(self.key)
+            self._view.add_selection(self.key)
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:       # noqa: N802
@@ -1071,10 +1071,10 @@ class ImageView(QGraphicsView):
                 mods = event.modifiers()
                 if mods & Qt.KeyboardModifier.ControlModifier:
                     self.toggle_selection(hit.key)
-                elif mods & Qt.KeyboardModifier.ShiftModifier:
-                    self.add_selection(hit.key)
                 else:
-                    self.set_active_roi(hit.key)
+                    # 默认（不按 Ctrl/Shift）也是追加选中：之前选中的框保持红色，
+                    # 再点别的框是接着选，不会把前面的清掉
+                    self.add_selection(hit.key)
                 self.roiSelected.emit(hit.key)
                 super().mousePressEvent(event)
                 return
@@ -1085,6 +1085,7 @@ class ImageView(QGraphicsView):
                     self._sel_rubber = QGraphicsRectItem(QRectF(scene_pos, scene_pos))
                     self._sel_rubber.setPen(QPen(QColor(theme.color("state.ng")), 1, Qt.PenStyle.DashLine))
                     self._sel_rubber.setZValue(21)
+                    self._sel_base = list(self._selected or [])
                     self._scene.addItem(self._sel_rubber)
                     event.accept()
                     return
@@ -1094,6 +1095,7 @@ class ImageView(QGraphicsView):
                     self._sel_rubber = QGraphicsRectItem(QRectF(scene_pos, scene_pos))
                     self._sel_rubber.setPen(QPen(QColor(theme.color("state.ok")), 1, Qt.PenStyle.DashLine))
                     self._sel_rubber.setZValue(21)
+                    self._sel_base = list(self._selected or [])
                     self._scene.addItem(self._sel_rubber)
                     event.accept()
                     return
@@ -1152,6 +1154,22 @@ class ImageView(QGraphicsView):
         if self._sel_rubber is not None and self._sel_start is not None:
             cur = self.mapToScene(event.pos())
             self._sel_rubber.setRect(QRectF(self._sel_start, cur).normalized())
+            try:
+                box = self._sel_rubber.rect().normalized()
+                picked = [k for k, it in self._rois.items()
+                          if box.intersects(it.sceneBoundingRect())]
+                if cur.x() >= self._sel_start.x():
+                    base = [k for k in (getattr(self, "_sel_base", None) or [])
+                            if k not in picked]
+                    newsel = base + picked
+                else:
+                    newsel = [k for k in (getattr(self, "_sel_base", None) or [])
+                              if k not in picked]
+                self._selected = newsel
+                self._active = newsel[-1] if newsel else None
+                self._repaint_pens()
+            except Exception:                            # noqa: BLE001
+                pass
             event.accept()
             return
         if self._line_temp is not None and self._line_start is not None:

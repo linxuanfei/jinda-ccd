@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v90  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v91  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -2576,6 +2576,17 @@ class MainWindow(QMainWindow):
             idx = int(snap.get("index", 0) or 0)
             self._refresh_item_list(select=min(idx, max(0, len(items) - 1)))
             self._sync_view()
+            # 撤销后回到"选择/移动"状态（不要停留在画框/画屏蔽框状态）
+            try:
+                self.view.set_mask_mode(False)
+                self.view.set_line_mode(False)
+                self.view.set_area_mode(False)
+                if not self.act_select.isChecked():
+                    self.act_select.setChecked(True)
+                else:
+                    self.view.set_select_mode(True)
+            except Exception:                        # noqa: BLE001
+                pass
             self.statusBar().showMessage(f"已撤销（剩余可撤销 {len(self._undo_stack)} 步）", 4000)
         except Exception as exc:                            # noqa: BLE001
             self.statusBar().showMessage(f"撤销失败：{exc}", 5000)
