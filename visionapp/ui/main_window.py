@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v83  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v84  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1080,7 +1080,7 @@ class MainWindow(QMainWindow):
         self._sync_view()
         self._refresh_calib_label()
 
-        self.setWindowTitle("JD.vision   v83  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v84  (2026-12-21)")
         errors = self.manager.open_all()
         for e in errors:
             self.statusBar().showMessage(f"机位打开失败：{e}", 8000)
@@ -1788,7 +1788,9 @@ class MainWindow(QMainWindow):
         except Exception as exc:                           # noqa: BLE001
             QMessageBox.critical(self, "检测失败", str(exc))
             return
+        self._raw_frame = frame.bgr.copy()          # 载入的图片就是检测/阈值预览的"原图"
         self._last_view_frame = frame.bgr.copy()
+        self._preview_until = 0.0
         self.tiles[self.active].view.set_item_states({})
         self.tiles[self.active].view.set_frame(annotated)
         self._fill_result_table(result.as_dict())
