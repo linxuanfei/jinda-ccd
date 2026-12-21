@@ -8,6 +8,14 @@ import cv2
 import numpy as np
 from ..qtcompat import QLineF, QPointF, QRectF, Qt, Signal
 
+try:
+    from PySide6.QtGui import QPainterPath
+    from PySide6.QtWidgets import QGraphicsPathItem
+except ImportError:                                  # PySide2 / Qt5
+    from PySide2.QtGui import QPainterPath
+    from PySide2.QtWidgets import QGraphicsPathItem
+
+
 
 def _no_mouse_button():
     """PySide6 有 _no_mouse_button()；PySide2 只有 Qt.NoButton —— 两边都兼容。"""
@@ -236,33 +244,6 @@ class LineRoiItem(QGraphicsLineItem):
         self._start_pos = QPointF()
         self._start_line = QLineF()
         self.label = ""
-
-    def shape(self):
-        """命中区：线上方 1.5px、线下方 6px（屏幕像素）的带状区域。
-        用 shape 让 QGraphicsScene 自己把按下/拖动事件交给线图元（拖动才平滑）。"""
-        try:
-            from PySide6.QtGui import QPainterPath, QPolygonF
-        except ImportError:
-            from PySide2.QtGui import QPainterPath, QPolygonF
-        path = QPainterPath()
-        ln = self.line()
-        x1, y1, x2, y2 = ln.x1(), ln.y1(), ln.x2(), ln.y2()
-        dx, dy = x2 - x1, y2 - y1
-        try:
-            z = max(0.05, float(self._view.transform().m11() or 1.0))
-        except Exception:                                # noqa: BLE001
-            z = 1.0
-        up = 1.5 / z
-        down = 6.0 / z
-        if abs(dx) >= abs(dy):
-            ux, uy = 0.0, 1.0                           # 近水平线：向下
-        else:
-            ux, uy = 1.0, 0.0                           # 近竖直线：向右
-        pts = [QPointF(x1 - ux * up, y1 - uy * up), QPointF(x2 - ux * up, y2 - uy * up),
-               QPointF(x2 + ux * down, y2 + uy * down), QPointF(x1 + ux * down, y1 + uy * down)]
-        path.addPolygon(QPolygonF(pts))
-        path.closeSubpath()
-        return path
 
     def set_label(self, text: str) -> None:
         self.label = text
@@ -807,57 +788,67 @@ class ImageView(QGraphicsView):
         return True
 
     def set_pick_lines(self, lines: list) -> None:
-        """框内抓取线（绿色细线，随框刷新）。"""
+        """框内抓取线（青色细线，随框刷新）——画成一个 QGraphicsPathItem，快。"""
         for old in getattr(self, "_pick_items", []) or []:
             try:
                 self._scene.removeItem(old)
             except Exception:                            # noqa: BLE001
                 pass
         self._pick_items = []
-        for ln in lines:
-            item = LineRoiItem("__pick__", ln, theme.color("accent.cyan"), self)
+        if not lines:
+            return
+        try:
+            path = QPainterPath()
+            for ln in lines:
+                path.moveTo(ln.p1())
+                path.lineTo(ln.p2())
+            item = QGraphicsPathItem(path)
             item.setZValue(9)
             item.setPen(_pen(theme.color("accent.cyan"), 2))
-            item._locked = True
             item.setAcceptedMouseButtons(_no_mouse_button())
             item.setAcceptHoverEvents(False)
             self._scene.addItem(item)
             self._pick_items.append(item)
+        except Exception:                                # noqa: BLE001
+            pass
 
     def set_pick_points(self, points: list) -> None:
-        """把检测出来的抓取中心点画成十字（品红），现场一眼看到抓到哪。"""
+        """把检测出来的抓取中心点画成十字（品红）；两个 path 图元搞定，屏幕大小恒定。"""
         for old in getattr(self, "_pick_pts", []) or []:
             try:
                 self._scene.removeItem(old)
             except Exception:                            # noqa: BLE001
                 pass
         self._pick_pts = []
+        if not points:
+            return
         try:
             _z = max(0.05, float(self.transform().m11() or 1.0))
         except Exception:                                # noqa: BLE001
             _z = 1.0
-        _half = max(3, int(round(9.0 / _z)))            # 屏幕上始终约 ±9px，不随放大变大
-        for p in points or []:
-            ln_h = QLineF(p[0] - _half, p[1], p[0] + _half, p[1])
-            ln_v = QLineF(p[0], p[1] - _half, p[0], p[1] + _half)
-            for ln in (ln_h, ln_v):
-                # 白色斑块上红细线看不清：先用黑线打底，再画红色细线
-                bg = LineRoiItem("__ptbg__", ln, "#000000", self)
-                bg.setZValue(11)
-                bg.setPen(_pen("#000000", 3))
-                bg._locked = True
-                bg.setAcceptedMouseButtons(_no_mouse_button())
-                bg.setAcceptHoverEvents(False)
-                self._scene.addItem(bg)
-                self._pick_pts.append(bg)
-                it = LineRoiItem("__pt__", ln, theme.color("state.ng"), self)
-                it.setZValue(12)
-                it.setPen(_pen(theme.color("state.ng"), 1))
-                it._locked = True
+        _half = max(3, int(round(9.0 / _z)))            # 屏幕上约 ±9px
+        try:
+            bgp = QPainterPath()
+            fgp = QPainterPath()
+            for p in points or []:
+                for (a1, b1, a2, b2) in (
+                        (p[0] - _half, p[1], p[0] + _half, p[1]),
+                        (p[0], p[1] - _half, p[0], p[1] + _half)):
+                    bgp.moveTo(a1, b1)
+                    bgp.lineTo(a2, b2)
+                    fgp.moveTo(a1, b1)
+                    fgp.lineTo(a2, b2)
+            for path, col, wdt, zv in ((bgp, "#000000", 3, 11),
+                                       (fgp, theme.color("state.ng"), 1, 12)):
+                it = QGraphicsPathItem(path)
+                it.setZValue(zv)
+                it.setPen(_pen(col, wdt))
                 it.setAcceptedMouseButtons(_no_mouse_button())
                 it.setAcceptHoverEvents(False)
                 self._scene.addItem(it)
                 self._pick_pts.append(it)
+        except Exception:                                # noqa: BLE001
+            pass
 
     def set_cells(self, item_id: str, rects: list, parent_no: int = 1) -> None:
         rects = []          # 主画面不画小框（避免看起来像杂线），小框在检测框设置里看
@@ -1072,8 +1063,8 @@ class ImageView(QGraphicsView):
             r = rect.normalized()
             self.roiEdited.emit(key, Rect(int(r.x()), int(r.y()), int(r.width()), int(r.height())))
 
-    def _line_near(self, scene_pos, tol_px: float = 1.5, below_px: float = 1.5):
-        """兜底用：鼠标离线的投影距离 ≤1.5 屏幕像素时也算点中（主要命中区由 LineRoiItem.shape() 提供）。"""
+    def _line_near(self, scene_pos, tol_px: float = 1.5, below_px: float = 6.0):
+        """线附近命中：线上方 1.5 屏幕像素、下方(朝框方向) 6 屏幕像素。"""
         import math
         z = max(0.05, float(self.transform().m11() or 1.0))
         up_t = float(tol_px) / z
@@ -1165,26 +1156,26 @@ class ImageView(QGraphicsView):
         if event.button() == Qt.MouseButton.LeftButton:
             scene_pos = self.mapToScene(event.pos())
             hit = self._scene.itemAt(scene_pos, self.transform())
-            if getattr(hit, "_locked", False) or not isinstance(hit, (RoiItem, LineRoiItem)):
-                for _cand in self._scene.items(scene_pos):
-                    if getattr(_cand, "_locked", False):
-                        continue
-                    if isinstance(_cand, (RoiItem, LineRoiItem)):
-                        hit = _cand
-                        break
-            if not isinstance(hit, (RoiItem, LineRoiItem)):
-                _lk = self._line_near(scene_pos)
-                if _lk is not None:
-                    hit = self._lines.get(_lk) or hit
+            _hit0 = hit
+            _lk = self._line_near(scene_pos)
+            if _lk is not None:
+                hit = self._lines.get(_lk) or hit
+            if hit is not None and hit is not self._pix_item and not isinstance(hit, (RoiItem, LineRoiItem)):
+                hit = self._pix_item            # 抓取线等只读图元当空白点处理
             if isinstance(hit, (RoiItem, LineRoiItem)):
                 mods = event.modifiers()
                 if mods & Qt.KeyboardModifier.ControlModifier:
                     self.toggle_selection(hit.key)
                 else:
-                    # 默认（不按 Ctrl/Shift）也是追加选中：之前选中的框保持红色，
-                    # 再点别的框是接着选，不会把前面的清掉
                     self.add_selection(hit.key)
                 self.roiSelected.emit(hit.key)
+                if isinstance(hit, LineRoiItem) and hit is not _hit0:
+                    # 通过"线附近容差带"命中的直线（光标不在线正身上）：view 自己接管拖动
+                    self._manual_line_drag = {"key": hit.key,
+                                              "start": QPointF(scene_pos),
+                                              "line": QLineF(hit.line())}
+                    event.accept()
+                    return
                 super().mousePressEvent(event)
                 return
             if hit is self._pix_item:
@@ -1219,6 +1210,14 @@ class ImageView(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:       # noqa: N802
+        if getattr(self, "_manual_line_drag", None) is not None:
+            d = self._manual_line_drag
+            cur = self.mapToScene(event.pos())
+            li = self._lines.get(d["key"])
+            if li is not None:
+                li.setLine(QLineF(d["line"]).translated(cur - d["start"]))
+            event.accept()
+            return
         # 空白处右键拖动：真的拖过 3px 再启动整组移动（点一下则是取消选中）
         if (getattr(self, "_rb_blank", False) and self._drag_item_key is None
                 and self._rb_press is not None):
@@ -1325,6 +1324,17 @@ class ImageView(QGraphicsView):
         event.accept()
 
     def mouseReleaseEvent(self, event) -> None:    # noqa: N802
+        if getattr(self, "_manual_line_drag", None) is not None:
+            d = self._manual_line_drag
+            self._manual_line_drag = None
+            cur = self.mapToScene(event.pos())
+            ln = QLineF(d["line"]).translated(cur - d["start"])
+            li = self._lines.get(d["key"])
+            if li is not None:
+                li.setLine(ln)
+            self.on_line_geometry(d["key"], ln, True)
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.RightButton and getattr(self, "_rb_blank", False):
             moved = 0.0
             if self._rb_press is not None:

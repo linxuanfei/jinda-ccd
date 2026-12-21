@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v99  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v100  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -475,6 +475,10 @@ class MainWindow(QMainWindow):
         self.act_del_box.setToolTip("删除选中的检测框（检测项还在）")
         self.act_del_box.triggered.connect(self.delete_selected_boxes)
         tb2.addAction(self.act_del_box)
+        self.act_copy_box = QAction("复制框", self)
+        self.act_copy_box.setToolTip("复制选中的检测框（阈值、抓取方向、强制水平等参数一起复制）")
+        self.act_copy_box.triggered.connect(self.copy_selected_boxes)
+        tb2.addAction(self.act_copy_box)
 
         self.act_sel_all = QAction("全部选中", self)
         self.act_sel_all.setToolTip("选中所有检测框")
@@ -3439,27 +3443,6 @@ class MainWindow(QMainWindow):
                     continue
                 n += 1
                 cv2.drawContours(img, [c + (x, y)], -1, (0, 255, 0), 1)
-                try:
-                    from ..ops import pick_for_contour
-                    _pk = pick_for_contour(c, zone_now, x, y)
-                    if _pk is not None:
-                        _px, _py = int(round(_pk[0])), int(round(_pk[1]))
-                        # 十字按当前缩放换算成固定屏幕大小（约 ±7 屏幕像素），放大看也小
-                        try:
-                            _zv = max(0.05, float(self.view.transform().m11() or 1.0))
-                        except Exception:                # noqa: BLE001
-                            _zv = 1.0
-                        _hl = max(2, int(round(7.0 / _zv)))
-                        cv2.line(img, (_px - _hl, _py), (_px + _hl, _py), (0, 0, 0), 2)
-                        cv2.line(img, (_px, _py - _hl), (_px, _py + _hl), (0, 0, 0), 2)
-                        cv2.line(img, (_px - _hl, _py), (_px + _hl, _py), (0, 0, 255), 1)
-                        cv2.line(img, (_px, _py - _hl), (_px, _py + _hl), (0, 0, 255), 1)
-                        try:
-                            self._last_preview_pick = (_px, _py)
-                        except Exception:                # noqa: BLE001
-                            pass
-                except Exception:                    # noqa: BLE001
-                    pass
         try:
             _now2 = time.time()
             if _now2 - getattr(self, "_diag_ts", 0) > 1.0:
@@ -3775,6 +3758,59 @@ class MainWindow(QMainWindow):
         finally:
             self._keep_multi = False
         self.statusBar().showMessage(f"已移动 {moved} 个框（{step}px）", 3000)
+
+    def copy_selected_boxes(self) -> None:
+        """复制选中的检测框：参数(阈值/抓取方向/形态学/判定…)全部一起复制，位置偏移 +10px。"""
+        import copy
+        import uuid
+        ids = [k for k in (self.view.selection() or []) if any(it.id == k for it in self.recipe.items)]
+        if not ids:
+            cur = self._current_item()
+            if cur is not None and cur.roi is not None:
+                ids = [cur.id]
+        if not ids:
+            self.statusBar().showMessage("先选中一个检测框，再点【复制框】", 4000)
+            return
+        self._push_undo()
+        new_ids = []
+        for iid in ids:
+            src = next((it for it in self.recipe.items if it.id == iid), None)
+            if src is None or src.roi is None:
+                continue
+            new = copy.deepcopy(src)
+            new.id = "c" + uuid.uuid4().hex[:8]
+            r = src.roi
+            try:
+                if r.is_line() and r.line:
+                    x1, y1, x2, y2 = r.line
+                    new.roi = Rect.from_line(x1 + 10, y1 + 10, x2 + 10, y2 + 10)
+                else:
+                    new.roi = Rect(r.x + 10, r.y + 10, r.w, r.h)
+            except Exception:                            # noqa: BLE001
+                pass
+            new.params = copy.deepcopy(dict(src.params or {}))
+            self.recipe.items.append(new)
+            new_ids.append(new.id)
+        if not new_ids:
+            return
+        try:
+            last = next(it for it in self.recipe.items if it.id == new_ids[-1])
+            self._cur_id = last.id
+            self._building = True
+            try:
+                self._refresh_item_list(select=self.recipe.items.index(last))
+            finally:
+                self._building = False
+            self._sync_view()
+            self._keep_multi = True
+            try:
+                self.view.set_selection(new_ids)
+            finally:
+                self._keep_multi = False
+        except Exception:                                # noqa: BLE001
+            pass
+        self.statusBar().showMessage(
+            f"已复制 {len(new_ids)} 个框（阈值/抓取方向等参数一起复制，位置偏移 +10px）", 5000)
 
     def delete_selected_boxes(self) -> None:
         """删除选中的框（保留检测项）。"""
