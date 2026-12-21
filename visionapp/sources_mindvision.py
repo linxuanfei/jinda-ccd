@@ -951,6 +951,8 @@ class MindVisionSource(FrameSource):
         self._grab_thread = None
         self._grabbing = False
         self._grab_lock = None
+        import threading as _threading
+        self._sdk_lock = _threading.RLock()      # 所有 camera SDK 调用都串行，防并发崩溃
         self._backend_kind = getattr(sdk, "kind", "") if sdk is not None else ""
         self._name = name or f"mindvision:{self.model or 'camera'}"
         self._info = SourceInfo(name=self._name, width=0, height=0,
@@ -1010,7 +1012,11 @@ class MindVisionSource(FrameSource):
         self._grab_thread = None
         if t is not None:
             try:
-                t.join(timeout=1.0)
+                t.join(timeout=2.0)
+                for _ in range(40):
+                    if not t.is_alive():
+                        break
+                    t.join(timeout=0.25)
             except Exception:                            # noqa: BLE001
                 pass
         self._latest = None
@@ -1034,7 +1040,7 @@ class MindVisionSource(FrameSource):
         def _loop() -> None:
             while self._grabbing and self._handle is not None:
                 try:
-                    img = self._sdk.grab(self._handle, 200)
+                    img = self._sdk_grab(200)
                 except Exception:                        # noqa: BLE001
                     img = None
                 if img is None:
@@ -1053,6 +1059,11 @@ class MindVisionSource(FrameSource):
         t.start()
         self._grab_thread = t
 
+    def _sdk_grab(self, timeout_ms: int):
+        """统一 grab 入口：全程持锁，避免两个线程同时进 SDK。"""
+        with self._sdk_lock:
+            return self._sdk.grab(self._handle, int(timeout_ms))
+
     def latest(self):
         """取后台保留的最新一帧（只在后台取图线程活着时有效）。"""
         if not self._grabbing or self._grab_thread is None:
@@ -1064,6 +1075,10 @@ class MindVisionSource(FrameSource):
         return int(self._latest_seq)
 
     def _push(self) -> None:
+        with self._sdk_lock:
+            self._push_unlocked()
+
+    def _push_unlocked(self) -> None:
         # 自动曝光开着的话，手动设曝光是无效的（现场反馈"改了没反应"就是这个）
         try:
             self._sdk.set_ae(self._handle, 0)
@@ -1107,7 +1122,7 @@ class MindVisionSource(FrameSource):
         if image is None:
             image = self.latest()
         if image is None:
-            image = self._sdk.grab(self._handle, int(timeout_ms))
+            image = self._sdk_grab(int(timeout_ms))
         if image is None:
             return None
         if self.max_width and image.shape[1] > self.max_width:
@@ -1134,7 +1149,8 @@ class MindVisionSource(FrameSource):
         fn = getattr(self._sdk, "set_resolution", None)
         if fn is None:
             raise MindVisionError("当前相机驱动不支持设置分辨率")
-        fn(self._handle, width, height)
+        with self._sdk_lock:
+            fn(self._handle, width, height)
         self._pending = None
 
     def grab_once(self, timeout_ms: int = 1500):
@@ -1146,11 +1162,12 @@ class MindVisionSource(FrameSource):
         was_grabbing = bool(self._grabbing)
         if was_grabbing:
             self._stop_background_grab()                # 避免和后台线程同时 grab
+        self._sdk_lock.acquire()                        # 切模式+抓图全程持锁
         img = None
         try:
             if mode != 0:
                 self._sdk.set_trigger(self._handle, 0)      # 临时连续，保证能出图
-            img = self._sdk.grab(self._handle, int(timeout_ms))
+            img = self._sdk_grab(int(timeout_ms))
             if img is not None:
                 self._pending = img
         finally:
@@ -1159,6 +1176,7 @@ class MindVisionSource(FrameSource):
                     self._sdk.set_trigger(self._handle, mode)
                 except Exception:                          # noqa: BLE001
                     pass
+            self._sdk_lock.release()
         if was_grabbing and self.trigger in ("hardware", "software"):
             self._start_background_grab()               # 抓完恢复后台监听
         return img
