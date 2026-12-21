@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v96  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v97  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -2709,6 +2709,7 @@ class MainWindow(QMainWindow):
         self.tiles[self.active].view.set_item_states({})
         self.tiles[self.active].view.set_frame(annotated)
         self._fill_result_table(result.as_dict())
+        self._show_pick_points(result)     # 重跑检测后也把品红抓取十字画回来
 
     def _preview_once(self) -> None:
         st = self.station

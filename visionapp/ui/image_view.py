@@ -1020,12 +1020,15 @@ class ImageView(QGraphicsView):
             r = rect.normalized()
             self.roiEdited.emit(key, Rect(int(r.x()), int(r.y()), int(r.width()), int(r.height())))
 
-    def _line_near(self, scene_pos, tol_px: float = 3.0):
-        """找离鼠标最近的直线（容差仅 3 屏幕像素，必须点到线附近才选中）。"""
+    def _line_near(self, scene_pos, tol_px: float = 2.0, below_px: float = 14.0):
+        """找鼠标要选的直线：线的上方只容 2px，线下方（朝检测框一侧）容 14px。
+        这样鼠标"稍微下去一点"也能选中线，但不会隔很远、在线的上方就被选中。"""
         import math
         z = max(0.05, float(self.transform().m11() or 1.0))
-        bd = float(tol_px) / z
+        up_t = float(tol_px) / z
+        down_t = float(below_px) / z
         best = None
+        bd = 1e18
         px, py = scene_pos.x(), scene_pos.y()
         for k, li in self._lines.items():
             try:
@@ -1037,10 +1040,20 @@ class ImageView(QGraphicsView):
             seg2 = dx * dx + dy * dy
             if seg2 <= 0:
                 d = math.hypot(px - x1, py - y1)
+                below = py >= y1
             else:
                 t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / seg2))
                 d = math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
-            if d <= bd:
+                if abs(dx) >= abs(dy):
+                    t2 = max(0.0, min(1.0, (px - x1) / dx)) if dx else 0.0
+                    yl = y1 + t2 * dy
+                    below = py >= yl                  # 水平线：y 大的方向 = 下方
+                else:
+                    t2 = max(0.0, min(1.0, (py - y1) / dy)) if dy else 0.0
+                    xl = x1 + t2 * dx
+                    below = px >= xl                  # 竖直线：右侧算"下去"方向
+            allow = down_t if below else up_t
+            if d <= allow and d < bd:
                 bd = d
                 best = k
         return best
@@ -1108,10 +1121,10 @@ class ImageView(QGraphicsView):
                     if isinstance(_cand, (RoiItem, LineRoiItem)):
                         hit = _cand
                         break
-            if not isinstance(hit, (RoiItem, LineRoiItem)):
-                _lk = self._line_near(scene_pos)
-                if _lk is not None:
-                    hit = self._lines.get(_lk) or hit
+            _lk = self._line_near(scene_pos)
+            if _lk is not None:
+                # 线旁（尤其是稍微往下）优先选线：即使那里正好压着检测框上沿
+                hit = self._lines.get(_lk) or hit
             if isinstance(hit, (RoiItem, LineRoiItem)):
                 mods = event.modifiers()
                 if mods & Qt.KeyboardModifier.ControlModifier:
