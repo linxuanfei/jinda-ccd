@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v88  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v89  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -226,6 +226,9 @@ class MainWindow(QMainWindow):
         self.disk_timer.start(60_000)
         QTimer.singleShot(1500, self._check_disk)
         QTimer.singleShot(1200, self._ensure_preview)
+        self._comms = None
+        self._last_comms_key = None
+        QTimer.singleShot(1000, self._restart_comms)
 
     def _ensure_preview(self) -> None:
         """相机就绪后自动开"连续采集预览"：不用点开始也能看到实时画面。"""
@@ -423,6 +426,7 @@ class MainWindow(QMainWindow):
         a_cam = menu_admin.addAction("相机…", self.open_source_dialog)
         a_rec = menu_admin.addAction("记录设置…", self.open_record_settings)
         a_out = menu_admin.addAction("输出/报警…", self.open_output_settings)
+        menu_admin.addAction("PLC / IO 卡通讯…", self.open_comms_settings)
         menu_admin.addSeparator()
         a_box = menu_admin.addAction("检测框设置…", self.open_box_settings)
         a_trk = menu_admin.addAction("跟踪设置…", self.open_track_settings)
@@ -1321,6 +1325,15 @@ class MainWindow(QMainWindow):
                             self._last_view_frame = _latest
                         tile.view.set_frame(_latest)
             _res = snap.last_result
+            if _res is not None:
+                try:
+                    _ck = (_res.get("frame"), _res.get("elapsed_ms"), _res.get("ok"))
+                    if _ck != getattr(self, "_last_comms_key", None):
+                        self._last_comms_key = _ck
+                        if self._comms is not None:
+                            self._comms.send_result(bool(_res.get("ok")))
+                except Exception:                    # noqa: BLE001
+                    pass
             if _res and st.runner.running:
                 try:
                     states = {k: bool(v.get("ok")) for k, v in (_res.get("items") or {}).items()}
@@ -3988,6 +4001,46 @@ class MainWindow(QMainWindow):
         self._sync_view()
 
     # ---------------------------------------------------------------- 屏蔽框
+    # ------------------------------------------------------------ PLC / IO 卡通讯
+    def open_comms_settings(self) -> None:
+        """PLC / IO 卡通讯设置（Modbus TCP）。"""
+        from ..comms import IoCardConfig, PlcConfig
+        from .comms_dialog import CommsDialog
+        raw = self.settings.get("comms", {}) or {}
+        plc = PlcConfig.from_dict(raw.get("plc"))
+        io = IoCardConfig.from_dict(raw.get("io"))
+        dlg = CommsDialog(plc, io, self)
+        if not dlg.exec():
+            return
+        plc, io = dlg.values()
+        self.settings.set("comms", {"plc": plc.to_dict(), "io": io.to_dict()})
+        self._restart_comms()
+        self.statusBar().showMessage(
+            f"通讯设置已保存：PLC {'开' if plc.enabled else '关'}（{plc.host}:{plc.port}），"
+            f"IO 卡 {'开' if io.enabled else '关'}（{io.host}:{io.port}）", 6000)
+
+    def _restart_comms(self) -> None:
+        from ..comms import IoCardConfig, PlcConfig
+        from ..comms import CommsBridge
+        try:
+            old = getattr(self, "_comms", None)
+            if old is not None:
+                old.stop()
+        except Exception:                                # noqa: BLE001
+            pass
+        raw = self.settings.get("comms", {}) or {}
+        plc = PlcConfig.from_dict(raw.get("plc"))
+        io = IoCardConfig.from_dict(raw.get("io"))
+        bridge = CommsBridge(plc, io, self)
+        bridge.ioTriggered.connect(self._on_io_trigger)
+        bridge.start()
+        self._comms = bridge
+
+    def _on_io_trigger(self) -> None:
+        """IO 卡收到一次触发信号 → 所有相机各拍一张。"""
+        self.statusBar().showMessage("IO 卡触发：所有相机拍一张", 3000)
+        self.trigger_all_cameras()
+
     def start_mask_draw(self) -> None:
         """点【画屏蔽框】后在画面上拖一个矩形：框内像素不参与检测。"""
         if getattr(self, "act_select", None) is not None:
