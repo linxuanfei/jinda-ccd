@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v97  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v98  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -3197,15 +3197,52 @@ class MainWindow(QMainWindow):
         elif not base:
             QMessageBox.warning(self, "缺少基准框", "需添加基准框对象")
             return
-        self._push_undo()
-        self.recipe.rules.append({
+        _new_rule = {
             "kind": kind, "from_no": fno, "to_no": tno, "base": base,
             "abs": bool(self.ck_rule_abs.isChecked()),
             "target": float(self.sp_rule_target.value()),
             "tol_up": float(self.sp_rule_tol_up.value()),
             "tol_lo": float(self.sp_rule_tol_lo.value()),
             "note": self.ed_rule_note.text().strip(),
-        })
+        }
+        # ---- 同一条规则（检测方式/起始框/结束框/基准框都一样）已存在：问是否替换 ----
+        _dup_i = None
+        for _i, _r in enumerate(self.recipe.rules or []):
+            try:
+                if (str(_r.get("kind", "")) == str(kind)
+                        and int(_r.get("from_no", 0) or 0) == fno
+                        and int(_r.get("to_no", 0) or 0) == tno
+                        and str(_r.get("base") or "") == str(base or "")):
+                    _dup_i = _i
+                    break
+            except Exception:                            # noqa: BLE001
+                continue
+        if _dup_i is not None:
+            _old = self.recipe.rules[_dup_i]
+            _same = (float(_old.get("target", 0) or 0) == _new_rule["target"]
+                     and float(_old.get("tol_up", 0) or 0) == _new_rule["tol_up"]
+                     and float(_old.get("tol_lo", 0) or 0) == _new_rule["tol_lo"]
+                     and bool(_old.get("abs", True)) == _new_rule["abs"])
+            _msg = (f"已有相同规则（#{_dup_i + 1} {kind} {fno}→{tno} 基准{base or '-'}）。\n"
+                    + ("设定值/上下公差 也一样，只需保留一条。\n"
+                       if _same else
+                       f"原设定 {_old.get('target')} (+{_old.get('tol_up')}/{_old.get('tol_lo')}) → "
+                       f"新设定 {_new_rule['target']} (+{_new_rule['tol_up']}/{_new_rule['tol_lo']})\n")
+                    + "是否用这次的设置替换原来那条规则？")
+            _ans = QMessageBox.question(self, "规则已存在 —— 是否替换？", _msg,
+                                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                        QMessageBox.StandardButton.No)
+            if _ans != QMessageBox.StandardButton.Yes:
+                self.statusBar().showMessage("已取消：没有添加/替换规则", 4000)
+                return
+            self._push_undo()
+            self.recipe.rules[_dup_i] = _new_rule
+            self._refresh_rules_label()
+            self._refresh_still()
+            self.statusBar().showMessage(f"已用新设置替换规则 #{_dup_i + 1}", 5000)
+            return
+        self._push_undo()
+        self.recipe.rules.append(_new_rule)
         if getattr(self, "ck_rule_inc", None) is not None and self.ck_rule_inc.isChecked():
             _next_from = fno + 1
             _next_to = tno + 1
@@ -3864,7 +3901,7 @@ class MainWindow(QMainWindow):
             self.view.clear_calib_marks()
             self.statusBar().showMessage("标定：请在图像上点第 1 个点（已知长度的起点）", 8000)
         else:
-            self._show_calib_marks()
+            self.view.clear_calib_marks()          # 标定完就把标定点清掉，不留在画面上
 
     def _on_calib_point(self, x: float, y: float) -> None:
         self._calib_points.append((x, y))
@@ -4196,7 +4233,7 @@ class MainWindow(QMainWindow):
         cal = self.recipe.calibration
         label = "标定：" + (cal.describe() if cal.valid else "未标定")
         self.lbl_calib.setText(label)
-        self._show_calib_marks()
+        # 不再自动在画面上画标定点（现场反馈堆在一起不好看）
 
     # ------------------------------------------------------------------ 文件
     DEFAULT_ITEMS = (

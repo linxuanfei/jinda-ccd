@@ -529,10 +529,7 @@ def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResu
                            and float(getattr(blobs[0], "area", 0) or 0) <= 1.0)
     res.message = (f"没找到斑块，按{zone}取极值点" if _is_fb
                    else f"找到 {len(blobs)} 个斑块")
-    color = (0, 255, 0) if res.ok is not False else (0, 0, 255)
-    # 太小的斑块（噪声/单像素）不画外框，避免画面上出现莫名其妙的绿点
-    res.overlays = [{"kind": "box", "rect": b.bbox, "color": color}
-                    for b in blobs if b.bbox[2] >= 5 and b.bbox[3] >= 5]
+    res.overlays = []      # 不再给每个斑块画绿色外框（现场嫌难看）；抓取位置由品红十字显示
     # 不强制水平/垂直：沿斑块边界拟合的斜线画出来（现场验收看这条线是否贴着边）
     for b in blobs:
         if getattr(b, "angle", None) is None:
