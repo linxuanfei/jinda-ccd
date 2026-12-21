@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v89  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v90  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -487,12 +487,6 @@ class MainWindow(QMainWindow):
         self.act_del_all.setToolTip("删除所有检测框（检测项还在）")
         self.act_del_all.triggered.connect(self.delete_all_boxes)
         tb2.addAction(self.act_del_all)
-
-        self.act_rule_settings = QAction("规则设置", self)
-        self.act_rule_settings.setToolTip("添加/修改检测规则：间距、Y方向距离、平整度、面积")
-        self.act_rule_settings.triggered.connect(self.open_rule_settings)
-        tb2.addAction(self.act_rule_settings)
-        self._edit_actions.append(self.act_rule_settings)
 
         self.act_show_no = QAction("显示编号", self, checkable=True)
         self.act_show_no.setChecked(True)
@@ -2548,6 +2542,7 @@ class MainWindow(QMainWindow):
         return {
             "items": copy.deepcopy([it.to_dict() if hasattr(it, "to_dict") else it for it in self.recipe.items]),
             "track": copy.deepcopy(self.recipe.track.to_dict()),
+            "masks": copy.deepcopy([list(x) for x in (self.recipe.masks or [])]),
             "index": self._current_index(),
         }
 
@@ -2577,6 +2572,7 @@ class MainWindow(QMainWindow):
             from ..tracking import TrackConfig
 
             self.recipe.track = TrackConfig.from_dict(snap.get("track") or {})
+            self.recipe.masks = [list(x) for x in (snap.get("masks") or [])]
             idx = int(snap.get("index", 0) or 0)
             self._refresh_item_list(select=min(idx, max(0, len(items) - 1)))
             self._sync_view()
@@ -3501,6 +3497,21 @@ class MainWindow(QMainWindow):
         self._refresh_rule_preview()
 
     def _on_roi_edited(self, item_id: str, rect: Rect | None) -> None:
+        if isinstance(item_id, str) and item_id.startswith("__mask__"):
+            try:
+                _mi = int(item_id[len("__mask__"):])
+                if rect is not None and 0 <= _mi < len(self.recipe.masks):
+                    self.recipe.masks[_mi] = [int(rect.x), int(rect.y), int(rect.w), int(rect.h)]
+            except Exception:                        # noqa: BLE001
+                pass
+            self._pending_sel = []
+            t = getattr(self, "_commit_timer", None)
+            if t is None:
+                t = self._commit_timer = QTimer(self)
+                t.setSingleShot(True)
+                t.timeout.connect(self._commit_edits)
+            t.start(40)
+            return
         item = next((it for it in self.recipe.items if it.id == item_id), None)
         if item is None:
             return

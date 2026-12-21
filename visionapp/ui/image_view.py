@@ -910,25 +910,28 @@ class ImageView(QGraphicsView):
         self.setCursor(Qt.CursorShape.CrossCursor if on else Qt.CursorShape.ArrowCursor)
 
     def set_mask_rects(self, rects: list) -> None:
-        """画屏蔽框：红色虚线 + 半透明红填充。"""
-        for it in getattr(self, "_mask_items", []) or []:
+        """画屏蔽框：纯黑填充 + 红细虚线；可拖动 / 四角缩放（复用 RoiItem）。"""
+        for it in list(getattr(self, "_mask_items", []) or []):
             try:
                 self._scene.removeItem(it)
-            except Exception:                        # noqa: BLE001
+            except Exception:                            # noqa: BLE001
                 pass
         self._mask_items = []
-        from ..qtcompat import QGraphicsRectItem, QPen, QColor, QBrush
-        for rr in rects or []:
+        self._mask_rois = {}
+        for i, rr in enumerate(rects or []):
             try:
                 x, y, w, h = [float(v) for v in rr[:4]]
-            except Exception:                        # noqa: BLE001
+            except Exception:                            # noqa: BLE001
                 continue
-            item = QGraphicsRectItem(QRectF(x, y, w, h))
+            key = f"__mask__{i}"
+            item = RoiItem(key, QRectF(x, y, w, h), "#ff3c3c", self)
             item.setPen(QPen(QColor(255, 60, 60), 1, Qt.PenStyle.DashLine))
-            item.setBrush(QBrush(QColor(0, 0, 0, 255)))     # 屏蔽区 = 纯黑，不会被看到里面的东西
+            item.setBrush(QBrush(QColor(0, 0, 0, 255)))   # 屏蔽区 = 纯黑
             item.setZValue(17)
+            item.set_label("")
             self._scene.addItem(item)
             self._mask_items.append(item)
+            self._mask_rois[key] = item
 
     def set_locator_mode(self, on: bool) -> None:
         self._locator_mode = bool(on)
