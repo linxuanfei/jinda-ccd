@@ -1003,6 +1003,26 @@ class MindVisionSource(FrameSource):
         self._start_background_grab()
         return None
 
+    def _stop_background_grab(self) -> None:
+        """停掉后台取图线程并清掉缓存帧（切到连续模式时必须做，否则会读到旧帧卡住）。"""
+        self._grabbing = False
+        t = self._grab_thread
+        self._grab_thread = None
+        if t is not None:
+            try:
+                t.join(timeout=1.0)
+            except Exception:                            # noqa: BLE001
+                pass
+        self._latest = None
+
+    def _sync_grab_thread(self) -> None:
+        """按当前 trigger 同步后台线程：硬件/软触发 → 启；连续 → 停。"""
+        if self.trigger in ("hardware", "software"):
+            if self._handle is not None:
+                self._start_background_grab()
+        else:
+            self._stop_background_grab()
+
     def _start_background_grab(self) -> None:
         """硬件/软触发：后台持续取图，保证"不点开始"也能收到触发帧。"""
         import threading
@@ -1034,7 +1054,9 @@ class MindVisionSource(FrameSource):
         self._grab_thread = t
 
     def latest(self):
-        """取后台保留的最新一帧（不发新请求，立即返回）。"""
+        """取后台保留的最新一帧（只在后台取图线程活着时有效）。"""
+        if not self._grabbing or self._grab_thread is None:
+            return None
         with (self._grab_lock or __import__("threading").Lock()):
             return self._latest
 
@@ -1068,9 +1090,13 @@ class MindVisionSource(FrameSource):
             self.gain = float(gain)
         if fps is not None:
             self.fps = float(fps) or None
+        old_trigger = self.trigger
         self.trigger = (trigger or self.trigger).lower()
         if self._handle is not None and self._sdk is not None:
+            if self.trigger == "continuous" and old_trigger in ("hardware", "software"):
+                self._stop_background_grab()             # 先停旧线程再切连续
             self._push()
+            self._sync_grab_thread()
 
     # ---------------------------------------------------------- 取图
     def read(self, timeout_ms: int = 2000) -> Frame | None:
@@ -1117,6 +1143,9 @@ class MindVisionSource(FrameSource):
             return None
         old = (self.trigger or "continuous").lower()
         mode = {"continuous": 0, "software": 1, "hardware": 2}.get(old, 2)
+        was_grabbing = bool(self._grabbing)
+        if was_grabbing:
+            self._stop_background_grab()                # 避免和后台线程同时 grab
         img = None
         try:
             if mode != 0:
@@ -1130,6 +1159,8 @@ class MindVisionSource(FrameSource):
                     self._sdk.set_trigger(self._handle, mode)
                 except Exception:                          # noqa: BLE001
                     pass
+        if was_grabbing and self.trigger in ("hardware", "software"):
+            self._start_background_grab()               # 抓完恢复后台监听
         return img
 
     def close(self) -> None:

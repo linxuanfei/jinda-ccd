@@ -49,7 +49,7 @@ class CameraSettingsDialog(QDialog):
         self.cb_trigger.setCurrentIndex(max(0, _i))
         fl.addRow("相机出图方式", self.cb_trigger)
         tip = QLabel("连续采集=一直出图（调机）\n硬件触发=等 PLC 信号才出一帧（产线）\n"
-                     "软件触发=软件发触发命令才出一帧")
+                     "软件触发=通过 IO 卡触发（IO 卡发命令才出一帧）")
         tip.setStyleSheet("color:#8fa3b8;")
         fl.addRow(tip)
         root.addWidget(g_trig)

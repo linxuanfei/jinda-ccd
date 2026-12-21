@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v81  (2026-12-19)")
+        self.setWindowTitle("JD.vision   v82  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -558,7 +558,7 @@ class MainWindow(QMainWindow):
         self.cb_trigger.addItem("软件触发", "software")
         self.cb_trigger.setToolTip(
             "相机出图方式（三选一）：\n连续采集 = 一直出图（调机用）\n"
-            "硬件触发 = 等外部信号才出一帧（产线用）\n软件触发 = 软件命令才出图")
+            "硬件触发 = 等相机接口的外部信号才出一帧（产线用）\n软件触发 = 通过 IO 卡触发（IO 卡发命令才出一帧）")
         self.cb_trigger.currentIndexChanged.connect(self._on_trigger_changed)
         tb3.addWidget(self.cb_trigger)
         a_camset = act2(" 相机设置… ", self.open_camera_settings)
@@ -1080,7 +1080,7 @@ class MainWindow(QMainWindow):
         self._sync_view()
         self._refresh_calib_label()
 
-        self.setWindowTitle("JD.vision   v81  (2026-12-19)")
+        self.setWindowTitle("JD.vision   v82  (2026-12-21)")
         errors = self.manager.open_all()
         for e in errors:
             self.statusBar().showMessage(f"机位打开失败：{e}", 8000)
