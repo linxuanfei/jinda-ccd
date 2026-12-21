@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v91  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v92  (2026-12-21)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -2504,8 +2504,10 @@ class MainWindow(QMainWindow):
         self.station.set_recipe(recipe, path)
         self._active_path = path
         self.setWindowTitle(f"VisionApp - {self.manager.line.name} / {os.path.basename(path)}")
+        self._undo_stack = []
         self._refresh_item_list()
         self._sync_view()
+        self._reset_after_recipe_switch()
         self._refresh_calib_label()
         self.settings.set("last_recipe", path)
         if self.station.runner.running:
@@ -3261,6 +3263,25 @@ class MainWindow(QMainWindow):
             t.setSingleShot(True)
             t.timeout.connect(self._preview_threshold)
         t.start(150)
+
+    def _reset_after_recipe_switch(self) -> None:
+        """换配方（新建/打开）后：画面回到原图，清掉上一份配方留下的标注框/选中/抓取点/结果表。"""
+        try:
+            self._restore_raw_view()
+        except Exception:                                # noqa: BLE001
+            pass
+        try:
+            self.view.clear_selection()
+            self.view.set_pick_points([])
+            self.view.set_item_states({})
+        except Exception:                                # noqa: BLE001
+            pass
+        try:
+            self._fill_result_table({"frame": 0, "ok": True, "elapsed_ms": 0.0,
+                                     "items": {}, "track": None})
+        except Exception:                                # noqa: BLE001
+            pass
+        self._last_comms_key = None
 
     def _restore_raw_view(self) -> None:
         """把画面恢复成原图（清掉阈值预览的红色覆盖）。"""
@@ -4175,8 +4196,10 @@ class MainWindow(QMainWindow):
         self.station.set_recipe(rec, "")
         self._cur_id = rec.items[0].id if rec.items else None
         self._active_path = ""
+        self._undo_stack = []
         self._refresh_item_list()
         self._sync_view()
+        self._reset_after_recipe_switch()
         self._refresh_calib_label()
 
     def open_recipe(self) -> None:
