@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v107  (2026-12-22)")
+        self.setWindowTitle("JD.vision   v108  (2026-12-22)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1269,7 +1269,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ 运行
     def _update_run_buttons(self) -> None:
         """开始/停止按钮 + 状态灯：一眼看出当前是运行还是停止。"""
-        running = bool(self.manager.running())
+        running = bool(getattr(self, "_run_active", False)) and bool(self.manager.running())
         try:
             self.act_start_btn.setEnabled(not running)
             self.act_stop_btn.setEnabled(running)
@@ -1283,18 +1283,26 @@ class MainWindow(QMainWindow):
     def start_run(self) -> None:
         for _st in self.manager.stations:
             _st.runner.set_auto_detect(bool(getattr(self, "act_auto", None) and self.act_auto.isChecked()))
-        if self.manager.running():
+        if getattr(self, "_run_active", False) and self.manager.running():
             return
         if not any(st.source for st in self.manager.stations if st.cfg.enabled):
             QMessageBox.warning(self, "无法运行", "没有可用的相机/帧源，请先点“相机”连接")
             return
+        if self.manager.running():
+            # 正在跑的只是"自动预览"线程（auto_detect=False）→ 停掉它，下面按正式运行重启
+            try:
+                self.manager.stop_all()
+            except Exception:                            # noqa: BLE001
+                pass
         self.merged_alarm.cfg = AlarmConfig.from_dict(self.settings.alarm_cfg)
         self.manager.start_all(self.cb_mode.currentData())
+        self._run_active = True
         self._set_edit_locked(True)                 # 开始 = 调试完成：检测框操作锁住
         self._update_run_buttons()
         self.statusBar().showMessage("● 已开始运行（整线）")
 
     def stop_run(self) -> None:
+        self._run_active = False
         self.manager.stop_all()
         self._set_edit_locked(False)                # 停止 → 可以编辑检测框
         self._update_run_buttons()
@@ -1361,6 +1369,11 @@ class MainWindow(QMainWindow):
         self._preview_until = time.time() + 3.0
         self.statusBar().showMessage("已对当前图片检测一次（相机未拍照）", 4000)
         self._poll()
+        self._run_active = False
+        try:
+            self._update_run_buttons()
+        except Exception:                                # noqa: BLE001
+            pass
         QTimer.singleShot(500, self._ensure_preview)      # 相机保持连接：检测完恢复预览
 
     # ------------------------------------------------------------ 触发拍照
@@ -1398,6 +1411,11 @@ class MainWindow(QMainWindow):
         """触发一次：当前选中的相机拍一张照片。"""
         if self.manager.running():
             self.manager.stop_all()
+        self._run_active = False
+        try:
+            self._update_run_buttons()
+        except Exception:                                # noqa: BLE001
+            pass
         idx = self.active
         st = self.station
         if st.source is None:
@@ -1412,6 +1430,11 @@ class MainWindow(QMainWindow):
         """触发所有相机：所有已连接的相机各拍一张照片。"""
         if self.manager.running():
             self.manager.stop_all()
+        self._run_active = False
+        try:
+            self._update_run_buttons()
+        except Exception:                                # noqa: BLE001
+            pass
         n = 0
         for idx, st in enumerate(self.manager.stations):
             if st.source is None:
@@ -4445,6 +4468,11 @@ class MainWindow(QMainWindow):
             except Exception:                            # noqa: BLE001
                 pass
         self.statusBar().showMessage(f"IO 卡触发：{n} 个相机已拍照并检测", 4000)
+        self._run_active = False
+        try:
+            self._update_run_buttons()
+        except Exception:                                # noqa: BLE001
+            pass
         QTimer.singleShot(300, self._ensure_preview)      # 触发后相机/预览继续开着
 
     def start_mask_draw(self) -> None:
