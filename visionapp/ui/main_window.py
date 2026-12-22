@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v104  (2026-12-22)")
+        self.setWindowTitle("JD.vision   v105  (2026-12-22)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -388,6 +388,7 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         tb = self.addToolBar("main")
         tb.setMovable(False)
+        self._tb = tb
 
         def act(text: str, slot) -> QAction:
             a = QAction(text, self)
@@ -591,6 +592,12 @@ class MainWindow(QMainWindow):
         a_camset.triggered.connect(self.open_camera_settings)
         a_camset.setToolTip("触发模式 / 分辨率 / 曝光 / 增益 / 帧率")
         tb.addAction(a_camset)
+        try:
+            tb.addSeparator()
+            tb.addAction(self.act_calib_value)
+            tb.addAction(self.act_calib)
+        except Exception:                                # noqa: BLE001
+            pass
 
         self.act_auto = QAction("自动检测", self, checkable=True)
         self.act_auto.setChecked(True)
@@ -988,16 +995,26 @@ class MainWindow(QMainWindow):
 
             def _btn(text):
                 a = _acts.get(text)
-                if a is not None:
-                    b = QToolButton()
-                    b.setDefaultAction(a)             # 勾选状态/当前模式自动跟着 QAction 走
+                if a is None:
+                    return QPushButton(text)
+                b = QPushButton(text)
+                b.setToolTip(a.toolTip() or text)
+                b.setMinimumWidth(70)
+                if a.isCheckable():
+                    b.setCheckable(True)
+                    b.setChecked(a.isChecked())
+                    b.clicked.connect(a.trigger)       # 点按钮 → 触发同一个 QAction
                     try:
-                        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+                        a.toggled.connect(b.setChecked)  # QAction 状态变了（键盘/程序）→ 按钮高亮同步
                     except Exception:                    # noqa: BLE001
                         pass
-                    b.setMinimumWidth(70)
-                    return b
-                return QPushButton(text)
+                    b.setStyleSheet(
+                        "QPushButton { padding:4px 8px; }"
+                        "QPushButton:checked { background-color:#0e7490; color:#ffffff;"
+                        " border:1px solid #22d3ee; font-weight:bold; }")
+                else:
+                    b.clicked.connect(a.trigger)
+                return b
 
             ops = QGroupBox("检测框 / 屏蔽框操作")
             ov = QVBoxLayout(ops)
@@ -1039,16 +1056,17 @@ class MainWindow(QMainWindow):
             ov.addWidget(g_n)
             self.box_ops = ops
 
-            # tb2 只留【标定】两个动作（第二排），其余已搬进右侧
+            # tb2 第二排留空（预留以后加东西）；标定已挪到第一排相机设置后面
             try:
-                _keep = [self.act_calib_value, self.act_calib]
                 for _a in list(self._tb2.actions()):
-                    if _a not in _keep:
-                        self._tb2.removeAction(_a)
-                for _a in _keep:
-                    if _a not in self._tb2.actions():
-                        self._tb2.addAction(_a)
+                    self._tb2.removeAction(_a)
                 self._tb2.setVisible(True)
+                self._tb2.setMinimumHeight(6)
+                _tb0 = getattr(self, "_tb", None)
+                if _tb0 is not None:                      # 去重时它们被从 tb 摘掉了 → 加回第一排
+                    for _a in (self.act_calib_value, self.act_calib):
+                        if _a not in _tb0.actions():
+                            _tb0.addAction(_a)
             except Exception:                                # noqa: BLE001
                 pass
 
