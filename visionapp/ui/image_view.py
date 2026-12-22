@@ -1063,8 +1063,8 @@ class ImageView(QGraphicsView):
             r = rect.normalized()
             self.roiEdited.emit(key, Rect(int(r.x()), int(r.y()), int(r.width()), int(r.height())))
 
-    def _line_near(self, scene_pos, tol_px: float = 2.0, below_px: float = 2.0):
-        """只容指针顶点压到线：上下各 2 屏幕像素以内（不再用大范围容差带）。"""
+    def _line_near(self, scene_pos, tol_px: float = 1.0, below_px: float = 1.0):
+        """只容指针顶点压到线：上下各 1 屏幕像素以内。"""
         import math
         z = max(0.05, float(self.transform().m11() or 1.0))
         up_t = float(tol_px) / z

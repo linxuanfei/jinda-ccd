@@ -10,6 +10,12 @@ from typing import Any
 import cv2
 import numpy as np
 from ..qtcompat import Qt, QTimer
+try:
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QTabWidget
+except ImportError:                                  # PySide2 / Qt5
+    from PySide2.QtCore import QEvent
+    from PySide2.QtWidgets import QTabWidget
 from ..qtcompat import QApplication
 from ..qtcompat import QAction, QColor
 from ..qtcompat import (
@@ -190,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v101  (2026-12-22)")
+        self.setWindowTitle("JD.vision   v102  (2026-12-22)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -389,11 +395,17 @@ class MainWindow(QMainWindow):
             tb.addAction(a)
             return a
 
-        # 配方组
-        a_new = act("新建模板", self.new_recipe)
-        act_open = act("打开模板", self.open_recipe)
-        a_save = act("保存模板", self.save_recipe)
-        a_saveas = act("模板另存为", self.save_recipe_as)
+        # 配方组 → 收进【文件 ▾】菜单（v102：顶部整洁）
+        btn_file = QToolButton()
+        btn_file.setText(" 文件 ▾ ")
+        btn_file.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu_file = QMenu(btn_file)
+        a_new = menu_file.addAction("新建模板", self.new_recipe)
+        act_open = menu_file.addAction("打开模板", self.open_recipe)
+        a_save = menu_file.addAction("保存模板", self.save_recipe)
+        a_saveas = menu_file.addAction("模板另存为", self.save_recipe_as)
+        btn_file.setMenu(menu_file)
+        tb.addWidget(btn_file)
         self._edit_actions += [a_new, act_open, a_save, a_saveas]   # 模板操作要管理员
         tb.addSeparator()
 
@@ -439,6 +451,7 @@ class MainWindow(QMainWindow):
         # 第二行：画框 / 跟踪 / 标定（放大字号后第一行放不下，单独一行）
         self.addToolBarBreak()
         tb2 = self.addToolBar("edit")
+        self._tb2 = tb2
         tb2.setMovable(False)
         tb2.setObjectName("toolbarEdit")
         self._edit_actions += [a_cam, a_rec, a_out]
@@ -960,6 +973,76 @@ class MainWindow(QMainWindow):
         rl.addWidget(self.tbl)
         rv.addWidget(box_res, 1)
         self.box_params.hide()      # 其它参数（旧参数表）不显示
+
+        # ============ v102：右侧两页（检测设置 / 规则·检测结果），检测框操作搬进来 ============
+        try:
+            ops = QGroupBox("检测框 / 屏蔽框操作")
+            og = QGridLayout(ops)
+            _rr, _cc = 0, 0
+            for _a in (self._tb2.actions() if getattr(self, "_tb2", None) is not None else []):
+                _t = _a.text().strip()
+                if not _t:
+                    continue
+                _b = QPushButton(_t)
+                _b.setToolTip(_a.toolTip() or _t)
+                _b.clicked.connect(_a.trigger)
+                og.addWidget(_b, _rr, _cc)
+                _cc += 1
+                if _cc >= 4:
+                    _cc, _rr = 0, _rr + 1
+            if getattr(self, "_tb2", None) is not None:
+                self._tb2.hide()
+            self.box_ops = ops
+
+            # 抓取过滤参数（当前框）—— 现场要能直观看到/修改过滤点
+            self.box_filter = QGroupBox("抓取过滤参数（当前框）")
+            fg = QGridLayout(self.box_filter)
+            self.sp_flt_min_area = QDoubleSpinBox(); self.sp_flt_min_area.setRange(0, 1e9); self.sp_flt_min_area.setDecimals(0)
+            self.sp_flt_max_area = QDoubleSpinBox(); self.sp_flt_max_area.setRange(0, 1e10); self.sp_flt_max_area.setDecimals(0)
+            self.sp_flt_w = QSpinBox(); self.sp_flt_w.setRange(0, 9999)
+            self.sp_flt_h = QSpinBox(); self.sp_flt_h.setRange(0, 9999)
+            self.sp_flt_blur = QSpinBox(); self.sp_flt_blur.setRange(0, 31)
+            self.sp_flt_morph = QSpinBox(); self.sp_flt_morph.setRange(0, 31)
+            fg.addWidget(QLabel("最小面积"), 0, 0); fg.addWidget(self.sp_flt_min_area, 0, 1)
+            fg.addWidget(QLabel("最大面积"), 0, 2); fg.addWidget(self.sp_flt_max_area, 0, 3)
+            fg.addWidget(QLabel("最小宽"), 1, 0); fg.addWidget(self.sp_flt_w, 1, 1)
+            fg.addWidget(QLabel("最小高"), 1, 2); fg.addWidget(self.sp_flt_h, 1, 3)
+            fg.addWidget(QLabel("模糊核"), 2, 0); fg.addWidget(self.sp_flt_blur, 2, 1)
+            fg.addWidget(QLabel("形态学核"), 2, 2); fg.addWidget(self.sp_flt_morph, 2, 3)
+            for _sp, _key in ((self.sp_flt_min_area, "min_area"), (self.sp_flt_max_area, "max_area"),
+                              (self.sp_flt_w, "min_width"), (self.sp_flt_h, "min_height"),
+                              (self.sp_flt_blur, "blur"), (self.sp_flt_morph, "morph_kernel")):
+                _sp.valueChanged.connect(lambda _v, k=_key: self._on_filter_changed(k))
+
+            _tab1 = QWidget(); _l1 = QVBoxLayout(_tab1); _l1.setContentsMargins(0, 0, 0, 0)
+            _tab2 = QWidget(); _l2 = QVBoxLayout(_tab2); _l2.setContentsMargins(0, 0, 0, 0)
+            for _w in (box_stats, box_items, box_base, self.box_detect, box_params, box_batch,
+                       box_judge, self.box_rule, box_res):
+                rv.removeWidget(_w)
+            _l1.addWidget(ops)
+            _l1.addWidget(self.box_detect)
+            _l1.addWidget(self.box_filter)
+            for _w in (box_base, box_items, box_params, box_batch, box_judge, box_stats):
+                _l1.addWidget(_w)
+            _l1.addStretch(1)
+            _l2.addWidget(self.box_rule)
+            _l2.addWidget(box_res, 1)
+            self._right_tabs = QTabWidget()
+            self._right_tabs.addTab(_tab1, "检测设置")
+            self._right_tabs.addTab(_tab2, "规则 / 检测结果")
+            rv.addWidget(self._right_tabs, 1)
+            try:
+                self.cb_det_from.currentIndexChanged.connect(self._on_det_box_combo_changed)
+                self.cb_det_to.currentIndexChanged.connect(self._on_det_box_combo_changed)
+            except Exception:                                # noqa: BLE001
+                pass
+            try:
+                for _cb in self.findChildren(QComboBox):
+                    _cb.installEventFilter(self)             # 鼠标滚轮不许改下拉值
+            except Exception:                                # noqa: BLE001
+                pass
+        except Exception:                                    # noqa: BLE001
+            pass
         return right
 
     # ------------------------------------------------------------------ 机位
@@ -2967,6 +3050,87 @@ class MainWindow(QMainWindow):
             if lbl is not None:
                 lbl.setVisible(show)
 
+    def eventFilter(self, obj, ev):
+        """滚轮不许改下拉框的值（防误滚把起始框/抓取方向改了）。"""
+        try:
+            if isinstance(obj, QComboBox) and ev.type() == QEvent.Type.Wheel:
+                ev.ignore()
+                return True
+        except Exception:                                    # noqa: BLE001
+            pass
+        return super().eventFilter(obj, ev)
+
+    def _on_det_box_combo_changed(self, *_args) -> None:
+        """检测设置里的起始框/结束框换了 → 右侧显示/加载那个框自己的设置（含抓取方向）。"""
+        if getattr(self, "_building", False):
+            return
+        try:
+            n = self.cb_det_from.currentData()
+        except Exception:                                    # noqa: BLE001
+            return
+        if n is None:
+            return
+        for row, it in enumerate(self.recipe.items):
+            try:
+                if self._box_no(it) == str(n):
+                    if row != self.list_items.currentRow():
+                        self._building = True
+                        try:
+                            self.list_items.setCurrentRow(row)
+                        finally:
+                            self._building = False
+                        self._on_item_selected(row)
+                    break
+            except Exception:                                # noqa: BLE001
+                continue
+
+    def _load_filter_fields(self, item) -> None:
+        """把当前框的过滤参数填到"抓取过滤参数"里。"""
+        try:
+            p = item.params or {}
+            sps = (self.sp_flt_min_area, self.sp_flt_max_area, self.sp_flt_w, self.sp_flt_h,
+                   self.sp_flt_blur, self.sp_flt_morph)
+            for sp in sps:
+                sp.blockSignals(True)
+            try:
+                self.sp_flt_min_area.setValue(float(p.get("min_area", 25.0) or 0.0))
+                self.sp_flt_max_area.setValue(float(p.get("max_area", 99999.0) or 0.0))
+                self.sp_flt_w.setValue(int(float(p.get("min_width", 2) or 0)))
+                self.sp_flt_h.setValue(int(float(p.get("min_height", 2) or 0)))
+                self.sp_flt_blur.setValue(int(float(p.get("blur", 0) or 0)))
+                self.sp_flt_morph.setValue(int(float(p.get("morph_kernel", 0) or 0)))
+            finally:
+                for sp in sps:
+                    sp.blockSignals(False)
+        except Exception:                                    # noqa: BLE001
+            pass
+
+    def _on_filter_changed(self, key: str) -> None:
+        if getattr(self, "_building", False):
+            return
+        item = self._current_item()
+        if item is None:
+            return
+        try:
+            if key == "min_area":
+                item.params[key] = float(self.sp_flt_min_area.value())
+            elif key == "max_area":
+                item.params[key] = float(self.sp_flt_max_area.value())
+            elif key == "min_width":
+                item.params[key] = int(self.sp_flt_w.value())
+            elif key == "min_height":
+                item.params[key] = int(self.sp_flt_h.value())
+            elif key == "blur":
+                item.params[key] = int(self.sp_flt_blur.value())
+            elif key == "morph_kernel":
+                item.params[key] = int(self.sp_flt_morph.value())
+        except Exception:                                    # noqa: BLE001
+            return
+        try:
+            self._schedule_preview()
+        except Exception:                                    # noqa: BLE001
+            pass
+
     def _fill_detect_settings(self, item) -> None:
         """把当前检测项的阈值/抓取方向填到【检测设置】。"""
         self._suppress_preview = True
@@ -3031,6 +3195,10 @@ class MainWindow(QMainWindow):
         # 记录"原阈值"，清屏时恢复
         self._th_snapshot = {"lo": lo, "hi": hi, "mode": str(p.get("threshold_mode", "dark")),
                              "item": item.id}
+        try:
+            self._load_filter_fields(item)
+        except Exception:                                # noqa: BLE001
+            pass
 
     def _on_pick_dir_changed(self, text: str) -> None:
         item = self._current_item()
