@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v102  (2026-12-22)")
+        self.setWindowTitle("JD.vision   v103  (2026-12-22)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -577,7 +577,7 @@ class MainWindow(QMainWindow):
         self.cb_mode.addItem("连续", MODE_CONTINUOUS)
 
         # 唯一的相机模式选项：连续采集 / 硬件触发 / 软件触发（与相机设置对话框同一份数据）
-        tb3.addWidget(QLabel(" 相机模式 "))
+        tb.addWidget(QLabel(" 相机模式 "))
         self.cb_trigger = QComboBox()
         self.cb_trigger.addItem("连续采集", "continuous")
         self.cb_trigger.addItem("硬件触发", "hardware")
@@ -586,10 +586,11 @@ class MainWindow(QMainWindow):
             "相机出图方式（三选一）：\n连续采集 = 一直出图（调机用）\n"
             "硬件触发 = 等相机接口的外部信号才出一帧（产线用）\n软件触发 = 通过 IO 卡触发（IO 卡发命令才出一帧）")
         self.cb_trigger.currentIndexChanged.connect(self._on_trigger_changed)
-        tb3.addWidget(self.cb_trigger)
-        a_camset = act2(" 相机设置… ", self.open_camera_settings)
+        tb.addWidget(self.cb_trigger)
+        a_camset = QAction(" 相机设置… ", self)
+        a_camset.triggered.connect(self.open_camera_settings)
         a_camset.setToolTip("触发模式 / 分辨率 / 曝光 / 增益 / 帧率")
-        tb3.addAction(a_camset)
+        tb.addAction(a_camset)
 
         self.act_auto = QAction("自动检测", self, checkable=True)
         self.act_auto.setChecked(True)
@@ -976,23 +977,69 @@ class MainWindow(QMainWindow):
 
         # ============ v102：右侧两页（检测设置 / 规则·检测结果），检测框操作搬进来 ============
         try:
-            ops = QGroupBox("检测框 / 屏蔽框操作")
-            og = QGridLayout(ops)
-            _rr, _cc = 0, 0
+            _acts = {}
             for _a in (self._tb2.actions() if getattr(self, "_tb2", None) is not None else []):
-                _t = _a.text().strip()
-                if not _t:
-                    continue
-                _b = QPushButton(_t)
-                _b.setToolTip(_a.toolTip() or _t)
-                _b.clicked.connect(_a.trigger)
-                og.addWidget(_b, _rr, _cc)
-                _cc += 1
-                if _cc >= 4:
-                    _cc, _rr = 0, _rr + 1
-            if getattr(self, "_tb2", None) is not None:
-                self._tb2.hide()
+                try:
+                    _t = _a.text().strip()
+                except Exception:                            # noqa: BLE001
+                    _t = ""
+                if _t:
+                    _acts.setdefault(_t, _a)
+
+            def _btn(text):
+                a = _acts.get(text)
+                b = QPushButton(text)
+                if a is not None:
+                    b.setToolTip(a.toolTip() or text)
+                    b.clicked.connect(a.trigger)
+                return b
+
+            ops = QGroupBox("检测框 / 屏蔽框操作")
+            ov = QVBoxLayout(ops)
+
+            def _cat(title, texts, cols=4):
+                g = QGroupBox(title)
+                gg = QGridLayout(g)
+                for i, t in enumerate(texts):
+                    gg.addWidget(_btn(t), i // cols, i % cols)
+                ov.addWidget(g)
+                return g
+
+            _cat("选择 / 显示", ["选择/移动", "全部选中", "全部删除", "显示编号"])
+            _cat("绘制", ["矩形", "直线", "画屏蔽框", "显示屏蔽效果", "清除屏蔽框"])
+            _cat("编辑", ["撤销", "删除框", "复制框", "检测框设置"])
+            _al = [a.text().strip() for a in getattr(self, "_align_actions", []) if a.text().strip()]
+            if _al:
+                _cat("批量对齐（先多选）", _al)
+
+            # 微调：方向键十字布局，中间是步长（1~20，默认 1）
+            g_n = QGroupBox("微调方向键")
+            ng = QGridLayout(g_n)
+            ng.addWidget(_btn("↑"), 0, 1)
+            ng.addWidget(_btn("←"), 1, 0)
+            try:
+                self.sp_nudge.setParent(g_n)
+            except Exception:                                # noqa: BLE001
+                pass
+            self.sp_nudge.setToolTip("微调步长（1~20 像素，默认 1）")
+            ng.addWidget(self.sp_nudge, 1, 1)
+            ng.addWidget(_btn("→"), 1, 2)
+            ng.addWidget(_btn("↓"), 2, 1)
+            ov.addWidget(g_n)
             self.box_ops = ops
+
+            # tb2 只留【标定】两个动作（第二排），其余已搬进右侧
+            try:
+                _keep = [self.act_calib_value, self.act_calib]
+                for _a in list(self._tb2.actions()):
+                    if _a not in _keep:
+                        self._tb2.removeAction(_a)
+                for _a in _keep:
+                    if _a not in self._tb2.actions():
+                        self._tb2.addAction(_a)
+                self._tb2.setVisible(True)
+            except Exception:                                # noqa: BLE001
+                pass
 
             # 抓取过滤参数（当前框）—— 现场要能直观看到/修改过滤点
             self.box_filter = QGroupBox("抓取过滤参数（当前框）")
