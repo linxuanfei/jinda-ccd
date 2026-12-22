@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v103  (2026-12-22)")
+        self.setWindowTitle("JD.vision   v104  (2026-12-22)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -988,11 +988,16 @@ class MainWindow(QMainWindow):
 
             def _btn(text):
                 a = _acts.get(text)
-                b = QPushButton(text)
                 if a is not None:
-                    b.setToolTip(a.toolTip() or text)
-                    b.clicked.connect(a.trigger)
-                return b
+                    b = QToolButton()
+                    b.setDefaultAction(a)             # 勾选状态/当前模式自动跟着 QAction 走
+                    try:
+                        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+                    except Exception:                    # noqa: BLE001
+                        pass
+                    b.setMinimumWidth(70)
+                    return b
+                return QPushButton(text)
 
             ops = QGroupBox("检测框 / 屏蔽框操作")
             ov = QVBoxLayout(ops)
@@ -1023,6 +1028,12 @@ class MainWindow(QMainWindow):
                 pass
             self.sp_nudge.setToolTip("微调步长（1~20 像素，默认 1）")
             ng.addWidget(self.sp_nudge, 1, 1)
+            try:
+                self.sp_nudge.setVisible(True)
+                self.sp_nudge.setMinimumWidth(72)
+                self.sp_nudge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            except Exception:                                # noqa: BLE001
+                pass
             ng.addWidget(_btn("→"), 1, 2)
             ng.addWidget(_btn("↓"), 2, 1)
             ov.addWidget(g_n)
@@ -3120,6 +3131,7 @@ class MainWindow(QMainWindow):
         for row, it in enumerate(self.recipe.items):
             try:
                 if self._box_no(it) == str(n):
+                    self._cur_id = it.id          # 关键：_current_item 先按 _cur_id 取，必须先改它
                     if row != self.list_items.currentRow():
                         self._building = True
                         try:
@@ -3127,6 +3139,12 @@ class MainWindow(QMainWindow):
                         finally:
                             self._building = False
                         self._on_item_selected(row)
+                    else:
+                        self._on_item_selected(row)
+                    try:
+                        self._fill_detect_settings(it)   # 把该框自己的阈值/抓取方向加载出来
+                    except Exception:                # noqa: BLE001
+                        pass
                     break
             except Exception:                                # noqa: BLE001
                 continue
@@ -3308,10 +3326,11 @@ class MainWindow(QMainWindow):
             else:
                 idx = 0 if is_rule else (1 if cb.count() > 1 else 0)
             cb.setCurrentIndex(max(0, idx))
-            if cb is getattr(self, "cb_det_from", None) and cb.count() > 1:
-                cb.setCurrentIndex(0)                       # 起始框默认第一个
-            if cb is getattr(self, "cb_det_to", None) and cb.count() > 1:
-                cb.setCurrentIndex(cb.count() - 1)          # 结束框默认最后一个
+            if cur is None:                                  # 只有没选过时才用默认（不能把用户选的框重置回第1个！）
+                if cb is getattr(self, "cb_det_from", None) and cb.count() > 1:
+                    cb.setCurrentIndex(0)                   # 起始框默认第一个
+                if cb is getattr(self, "cb_det_to", None) and cb.count() > 1:
+                    cb.setCurrentIndex(cb.count() - 1)      # 结束框默认最后一个
             cb.blockSignals(False)
     def _refresh_rule_options(self) -> None:
         """基准框下拉：左边画了几个框就列几个框号，另外列出直线 L1..LN。"""
