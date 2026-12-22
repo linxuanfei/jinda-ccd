@@ -100,7 +100,7 @@ class SourceDialog(QDialog):
                                ("软触发", "software")):
             self.cb_mv_trigger.addItem(_label, _value)
         # 默认连续采集：硬件触发下没有触发信号就不出图，调机时容易误以为"相机坏了"
-        _trig = cfg.get("trigger") or "continuous"
+        _trig = cfg.get("trigger") or "hardware"
         self.cb_mv_trigger.setCurrentIndex(max(0, self.cb_mv_trigger.findData(_trig)))
         form.addRow("触发模式", self.cb_mv_trigger)
         lbl_hint = QLabel("提示：相机需先在设备上开流（MaixCam 用 RTSP 推流应用）；UVC 模式直接当摄像头用。")

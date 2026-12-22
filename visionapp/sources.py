@@ -328,7 +328,7 @@ def source_from_config(cfg: dict[str, Any]) -> FrameSource:
             gain=_maybe_float(cfg.get("gain")),
             gain_db=_maybe_float(cfg.get("gain_db")),
             fps=float(cfg.get("fps", 0) or 0),
-            trigger=cfg.get("trigger", "continuous") or "continuous",
+            trigger=cfg.get("trigger", "hardware") or "hardware",
             sdk_path=cfg.get("sdk_path", "") or "",
         )
     raise ValueError(f"未知帧源: {kind}")

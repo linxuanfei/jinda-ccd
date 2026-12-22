@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v105  (2026-12-22)")
+        self.setWindowTitle("JD.vision   v106  (2026-12-22)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1569,7 +1569,7 @@ class MainWindow(QMainWindow):
         if cfg.get("kind") != "mindvision":
             cfg = {"kind": "mindvision", "serial": "056082520586",
                    "model": "MV-GE507GC", "exposure_ms": 100.0, "gain": 0,
-                   "trigger": "continuous"}
+                   "trigger": "hardware"}
         st = self.station
         try:
             st.runner.stop()
@@ -2653,6 +2653,7 @@ class MainWindow(QMainWindow):
         self._sync_view()
         self._reset_after_recipe_switch()
         self._refresh_calib_label()
+        self._saved_sig_update()
         self.settings.set("last_recipe", path)
         if self.station.runner.running:
             self.station.open_recorder()
@@ -4017,6 +4018,24 @@ class MainWindow(QMainWindow):
         if not keys:
             self.statusBar().showMessage("先点选一个框，或先在右侧列表选一项，再点【删除框】", 5000)
             return
+        _mk = [k for k in keys if isinstance(k, str) and k.startswith("__mask__")]
+        if _mk:
+            self._push_undo()
+            _idxs = []
+            for _k in _mk:
+                try:
+                    _idxs.append(int(_k[len("__mask__"):]))
+                except Exception:                        # noqa: BLE001
+                    pass
+            for _i in sorted(set(_idxs), reverse=True):
+                if 0 <= _i < len(self.recipe.masks):
+                    self.recipe.masks.pop(_i)
+            self.view.clear_selection()
+            self._sync_view()
+            self.statusBar().showMessage(f"已删除 {len(set(_idxs))} 个屏蔽框", 5000)
+            keys = [k for k in keys if k not in _mk]
+            if not keys:
+                return
         self._push_undo()
         n = 0
         for it in self.recipe.items:
@@ -4507,6 +4526,7 @@ class MainWindow(QMainWindow):
         self._sync_view()
         self._reset_after_recipe_switch()
         self._refresh_calib_label()
+        self._saved_sig_update()
 
     def open_recipe(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "打开配方", self.recipes_dir, "配方 (*.json)")
@@ -4524,6 +4544,7 @@ class MainWindow(QMainWindow):
         try:
             self.recipe.save(path)
             self.station.recipe_path = path
+            self._saved_sig_update()
             self.statusBar().showMessage(f"已保存 {path}", 4000)
         except Exception as exc:                       # noqa: BLE001
             QMessageBox.critical(self, "保存失败", str(exc))
@@ -4537,6 +4558,7 @@ class MainWindow(QMainWindow):
         self.recipe.save(path)
         self.station.recipe_path = path
         self._active_path = path
+        self._saved_sig_update()
         self.statusBar().showMessage(f"已保存 {path}", 4000)
 
     def import_hpro(self) -> None:
@@ -4582,8 +4604,28 @@ class MainWindow(QMainWindow):
             self.view.set_select_mode(True)
         self.statusBar().showMessage("已退出绘制，回到选择/移动", 3000)
 
+    def _recipe_sig(self) -> str:
+        """当前配方的指纹（判断有没有被改过）。"""
+        import hashlib
+        import json
+        try:
+            s = json.dumps(self.recipe.to_dict(), sort_keys=True, ensure_ascii=False, default=str)
+            return hashlib.md5(s.encode("utf-8", "ignore")).hexdigest()
+        except Exception:                                    # noqa: BLE001
+            return ""
+
+    def _saved_sig_update(self) -> None:
+        self._saved_sig = self._recipe_sig()
+
     def _ask_save_before(self, action: str) -> bool:
         """关闭软件/新建模板前问一句：是否保存当前模板？（是 / 否 / 取消）"""
+        try:
+            if not hasattr(self, "_saved_sig"):
+                self._saved_sig = self._recipe_sig()
+            if self._recipe_sig() == getattr(self, "_saved_sig", None):
+                return True                     # 保存后没改过 → 直接关，不再问
+        except Exception:                       # noqa: BLE001
+            pass
         try:
             from ..qtcompat import QApplication as _App
             if _App.platformName() == "offscreen":
