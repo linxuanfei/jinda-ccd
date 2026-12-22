@@ -1194,6 +1194,59 @@ class MindVisionSource(FrameSource):
             self._start_background_grab()               # 抓完恢复后台监听
         return img
 
+    # ---------------------------------------------------------- 原厂属性页（所有选项）
+    def show_vendor_setting_page(self, parent_hwnd: int = 0) -> int:
+        """打开迈德威视原厂相机属性页（全部选项卡，SDK 自带窗口），返回其 HWND。"""
+        import ctypes as _ct
+        lib = getattr(getattr(self, "_sdk", None), "lib", None)
+        h = getattr(self, "_handle", None)
+        if lib is None or h is None:
+            raise MindVisionError("当前相机不是迈德威视 C-API 后端（不能打开原厂属性页）")
+        fn = getattr(lib, "CameraCreateSettingPageEx", None)
+        if fn is None:
+            fn = getattr(lib, "CameraCreateSettingPage", None)
+        if fn is None:
+            raise MindVisionError("这份 SDK 没有导出 CameraCreateSettingPage，不能打开原厂属性页")
+        try:
+            if fn.__name__ == "CameraCreateSettingPageEx":
+                fn.argtypes = [_ct.c_int, _ct.c_void_p]
+            else:
+                fn.argtypes = [_ct.c_int, _ct.c_void_p, _ct.c_char_p, _ct.c_void_p, _ct.c_void_p, _ct.c_int]
+            fn.restype = _ct.c_int
+        except Exception:                                # noqa: BLE001
+            pass
+        if fn.__name__ == "CameraCreateSettingPageEx":
+            code = fn(_ct.c_int(h), _ct.c_void_p(int(parent_hwnd) if parent_hwnd else None))
+        else:
+            code = fn(_ct.c_int(h), _ct.c_void_p(int(parent_hwnd) if parent_hwnd else None),
+                      b"Camera Settings", None, None, 0)
+        if code != 0:
+            raise MindVisionError(f"CameraCreateSettingPage 返回 {code}")
+        try:
+            show = lib.CameraShowSettingPage
+            show.argtypes = [_ct.c_int, _ct.c_int]; show.restype = _ct.c_int
+            show(_ct.c_int(h), 1)
+        except Exception:                                # noqa: BLE001
+            pass
+        try:
+            gh = lib.CameraGetSettingPageHWnd
+            gh.argtypes = [_ct.c_int]; gh.restype = _ct.c_void_p
+            return int(gh(_ct.c_int(h)) or 0)
+        except Exception:                                # noqa: BLE001
+            return int(parent_hwnd or 0)
+
+    def hide_vendor_setting_page(self) -> None:
+        lib = getattr(getattr(self, "_sdk", None), "lib", None)
+        h = getattr(self, "_handle", None)
+        try:
+            show = getattr(lib, "CameraShowSettingPage", None)
+            if show is not None and h is not None:
+                import ctypes as _ct
+                show.argtypes = [_ct.c_int, _ct.c_int]; show.restype = _ct.c_int
+                show(_ct.c_int(h), 0)
+        except Exception:                                # noqa: BLE001
+            pass
+
     def close(self) -> None:
         self._grabbing = False
         self._grab_thread = None

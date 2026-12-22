@@ -34,8 +34,9 @@ def resolution_presets(native_w: int, native_h: int) -> list[tuple[str, int, int
 
 
 class CameraSettingsDialog(QDialog):
-    def __init__(self, current: dict[str, Any], native_w: int, native_h: int, parent=None):
+    def __init__(self, current: dict[str, Any], native_w: int, native_h: int, parent=None, source=None):
         super().__init__(parent)
+        self._source = source
         self.setWindowTitle("相机设置（迈德威视）")
         self.resize(520, 560)
         cur = dict(current or {})
@@ -134,6 +135,13 @@ class CameraSettingsDialog(QDialog):
         fl3.addRow("对比度（0.2 ~ 3.0）", self.sp_contrast)
         root.addWidget(g_exp)
 
+        try:
+            btn_vendor = QPushButton("原厂相机设置（全部选项）…")
+            btn_vendor.setToolTip("打开迈德威视原厂属性页（分辨率/曝光控制/颜色调整/LUT/图形变换/GigE Vision/视频参数…）")
+            btn_vendor.clicked.connect(self._open_vendor_settings)
+            root.addWidget(btn_vendor)
+        except Exception:                                # noqa: BLE001
+            pass
         row_pf = QHBoxLayout()
         btn_save = QPushButton("保存参数到文件…")
         btn_save.setToolTip("把整套相机参数（触发/分辨率/曝光/增益/帧率/亮度/对比度）存成 .json 模板")
@@ -169,6 +177,29 @@ class CameraSettingsDialog(QDialog):
             self.sp_w.setValue(w)
             self.sp_h.setValue(h)
         self.sp_w.setEnabled(not (w and h) or True)
+
+    def _open_vendor_settings(self) -> None:
+        """打开迈德威视原厂相机属性页（SDK 自带窗口，所有选项卡都在里面）。"""
+        from ..qtcompat import QDialog, QMessageBox
+        src = getattr(self, "_source", None)
+        if src is None or not hasattr(src, "show_vendor_setting_page"):
+            QMessageBox.information(self, "原厂相机设置", "当前不是迈德威视相机，无法打开原厂属性页。")
+            return
+        holder = QDialog(self)
+        holder.setWindowTitle("迈德威视相机设置（原厂属性页）")
+        holder.resize(900, 820)
+        try:
+            src.show_vendor_setting_page(int(holder.winId()))
+        except Exception as exc:                         # noqa: BLE001
+            QMessageBox.critical(self, "打不开原厂属性页", str(exc))
+            return
+        try:
+            holder.exec()
+        finally:
+            try:
+                src.hide_vendor_setting_page()
+            except Exception:                            # noqa: BLE001
+                pass
 
     def _save_params_file(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
