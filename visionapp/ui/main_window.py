@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v100  (2026-12-21)")
+        self.setWindowTitle("JD.vision   v101  (2026-12-22)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1910,22 +1910,10 @@ class MainWindow(QMainWindow):
             it = next((x for x in self.recipe.items if x.id == iid), None)
             self.list_items.setCurrentRow(self.recipe.items.index(it) if it else -1)
             lbl_cur.setText(f"当前：{_op_label(it) if it else '（未选中）'}")
-            sp_cols.setValue(int(it.params.get("grid_cols", 1) or 1) if it else 1)
-            sp_rows.setValue(int(it.params.get("grid_rows", 1) or 1) if it else 1)
             sp_lr.setValue(int(float(it.params.get("inset_l", 0) or 0)) if it else 0)
             sp_tb.setValue(int(float(it.params.get("inset_t", 0) or 0)) if it else 0)
 
         cb_item.currentIndexChanged.connect(lambda _i: _pick_item())
-
-        sp_cols = QSpinBox()
-        sp_cols.setRange(1, 999)
-        sp_cols.setValue(int(item.params.get("grid_cols", 1) or 1) if item else 1)
-        form.addRow("列数（横向，1 行 10 列 = 一排 10 个）", sp_cols)
-
-        sp_rows = QSpinBox()
-        sp_rows.setRange(1, 999)
-        sp_rows.setValue(int(item.params.get("grid_rows", 1) or 1) if item else 1)
-        form.addRow("行数（纵向）", sp_rows)
 
         sp_lr = QSpinBox()
         sp_lr.setRange(0, 5000)
@@ -1940,19 +1928,6 @@ class MainWindow(QMainWindow):
         sp_tb.setToolTip("上下同时向内缩多少像素（屏蔽框里上下多余部分）")
         sp_tb.setValue(int(float(item.params.get("inset_t", 0) or 0)) if item else 0)
         form.addRow("抓取范围·上下各缩", sp_tb)
-
-        # ---- 小框（分割结果，可单独拖）----
-        row_cells = QHBoxLayout()
-        self._lbl_cells = QLabel(self._cells_text())
-        row_cells.addWidget(self._lbl_cells, 1)
-        btn_split = QPushButton("生成小框")
-        btn_split.setToolTip("按上面的列数/行数，把大框切成小框（生成后可以在画面上一个个拖）")
-        btn_split.clicked.connect(self._gen_cells)
-        row_cells.addWidget(btn_split)
-        btn_cells_clear = QPushButton("清除小框")
-        btn_cells_clear.clicked.connect(self._clear_cells)
-        row_cells.addWidget(btn_cells_clear)
-        form.addRow("小框（可单独移动）", row_cells)
 
         # ---- 检测区域（黄色大框）----
         row_area = QHBoxLayout()
@@ -2007,8 +1982,6 @@ class MainWindow(QMainWindow):
         self._push_undo()
         chosen = next((x for x in self.recipe.items if x.id == cb_item.currentData()), None)
         if chosen is not None:
-            chosen.params["grid_cols"] = int(sp_cols.value())
-            chosen.params["grid_rows"] = int(sp_rows.value())
             chosen.params["inset_l"] = int(sp_lr.value())
             chosen.params["inset_r"] = int(sp_lr.value())
             chosen.params["inset_t"] = int(sp_tb.value())
@@ -2027,18 +2000,11 @@ class MainWindow(QMainWindow):
                 pass
         self._box_dlg_item = chosen
         item = chosen
-        # 列/行改过就自动重算小框（避免出现"改成 1 行 10 列，画面还是旧的 2 行 5 列"）
-        if chosen is not None and chosen.roi is not None and not chosen.roi.is_line():
-            self._gen_cells()
         loc = dict(self.recipe.locator or {})
         loc["score"] = int(sp_score.value())
         self.recipe.locator = loc
         self._refresh_item_list(select=self._current_index())
         self._sync_view()
-        if item is not None:
-            n = int(sp_cols.value()) * int(sp_rows.value())
-            self.statusBar().showMessage(
-                f"已设为 {sp_rows.value()} 行 × {sp_cols.value()} 列（共 {n} 个小框），点【单帧】看效果", 6000)
         self._schedule_preview()
 
     # ---------------------------------------------------------------- 检测区域
@@ -3099,33 +3065,11 @@ class MainWindow(QMainWindow):
         return nums
 
     def _sync_pick_lines(self) -> None:
-        """每个框按抓取方向画一条与框同宽的绿色抓取线（随框移动/缩放）。"""
-        from ..qtcompat import QLineF
-
-        lines = []
-        for it in self.recipe.items:
-            roi = it.roi
-            if roi is None or roi.is_line() or getattr(it, "type", "") not in ("find_blobs", ""):
-                continue
-            x, y, w, h = [int(v) for v in roi.as_tuple()]
-            zone = str(it.params.get("pick_zone", "白色中下"))
-            if "顶部" in zone or "中上" in zone:
-                yy = y + 1
-                lines.append(QLineF(x, yy, x + w, yy))
-            elif "底部" in zone or "中下" in zone:
-                yy = y + h - 1               # 贴框最底部（与框线重叠也算）
-                lines.append(QLineF(x, yy, x + w, yy))
-            elif "左侧" in zone:
-                xx = x + 1
-                lines.append(QLineF(xx, y, xx, y + h))
-            elif "右侧" in zone:
-                xx = x + w - 1
-                lines.append(QLineF(xx, y, xx, y + h))
-            # 抓取方向里带"中"：再画一条竖直中心线（现场要能看到十字）
-            if "中" in zone and ("上" in zone or "下" in zone):
-                xx = x + w // 2
-                lines.append(QLineF(xx, y, xx, y + h))
-        self.view.set_pick_lines(lines)
+        """（v101）不再画框内青色抓取线/中心线——现场嫌那圈"预览线"乱，抓取位置用检测后的品红十字看。"""
+        try:
+            self.view.set_pick_lines([])
+        except Exception:                            # noqa: BLE001
+            pass
 
     def _refresh_box_combos(self) -> None:
         """检测设置/规则设定的起始、结束框都用下拉，只列实际存在的框号。"""
@@ -3442,7 +3386,6 @@ class MainWindow(QMainWindow):
                 if cv2.contourArea(c) < 3:
                     continue
                 n += 1
-                cv2.drawContours(img, [c + (x, y)], -1, (0, 255, 0), 1)
         try:
             _now2 = time.time()
             if _now2 - getattr(self, "_diag_ts", 0) > 1.0:

@@ -1063,8 +1063,8 @@ class ImageView(QGraphicsView):
             r = rect.normalized()
             self.roiEdited.emit(key, Rect(int(r.x()), int(r.y()), int(r.width()), int(r.height())))
 
-    def _line_near(self, scene_pos, tol_px: float = 1.5, below_px: float = 6.0):
-        """线附近命中：线上方 1.5 屏幕像素、下方(朝框方向) 6 屏幕像素。"""
+    def _line_near(self, scene_pos, tol_px: float = 2.0, below_px: float = 2.0):
+        """只容指针顶点压到线：上下各 2 屏幕像素以内（不再用大范围容差带）。"""
         import math
         z = max(0.05, float(self.transform().m11() or 1.0))
         up_t = float(tol_px) / z
@@ -1157,7 +1157,7 @@ class ImageView(QGraphicsView):
             scene_pos = self.mapToScene(event.pos())
             hit = self._scene.itemAt(scene_pos, self.transform())
             _hit0 = hit
-            _lk = self._line_near(scene_pos)
+            _lk = self._line_near(scene_pos)     # 指针顶点压到线上(±2屏幕像素)才命中
             if _lk is not None:
                 hit = self._lines.get(_lk) or hit
             if hit is not None and hit is not self._pix_item and not isinstance(hit, (RoiItem, LineRoiItem)):
