@@ -298,7 +298,7 @@ class CtypesMindVision:
         self.lib = lib
         self._channels = 3
         self._bind()
-        self._ok(self.lib.CameraSdkInit(c_int(0)), "CameraSdkInit")
+        self._ok(self.lib.CameraSdkInit(c_int(1)), "CameraSdkInit")
 
     def _bind(self) -> None:
         lib = self.lib
@@ -465,7 +465,7 @@ class MvsdkModule:
     def __init__(self, mod: Any):
         self.mod = mod
         self._channels = 3
-        mod.CameraSdkInit(0)
+        mod.CameraSdkInit(1)
 
     def enumerate(self) -> list[dict[str, Any]]:
         out = []
@@ -1207,17 +1207,6 @@ class MindVisionSource(FrameSource):
             fn = getattr(lib, "CameraCreateSettingPage", None)
         if fn is None:
             raise MindVisionError("这份 SDK 没有导出 CameraCreateSettingPage，不能打开原厂属性页")
-        try:
-            import winreg as _wr
-            for _root in (_wr.HKEY_CURRENT_USER, _wr.HKEY_LOCAL_MACHINE):
-                try:
-                    _k = _wr.CreateKeyEx(_root, r"Software\Industry Camera\Settings", 0, _wr.KEY_ALL_ACCESS)
-                    _wr.SetValueEx(_k, "Language", 0, _wr.REG_SZ, "Chinese")
-                    _wr.CloseKey(_k)
-                except Exception:                        # noqa: BLE001
-                    pass
-        except Exception:                                # noqa: BLE001
-            pass
         try:
             if fn.__name__ == "CameraCreateSettingPageEx":
                 fn.argtypes = [_ct.c_int, _ct.c_void_p]

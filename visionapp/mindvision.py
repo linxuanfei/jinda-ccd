@@ -189,7 +189,7 @@ class MvsdkModule:
 
     def __init__(self, mod: Any):
         self.mod = mod
-        mod.CameraSdkInit(0)
+        mod.CameraSdkInit(1)
         self._channels = 3
 
     def enumerate(self) -> list[dict[str, Any]]:
@@ -283,7 +283,7 @@ class CtypesMindVision:
         self.lib = lib
         self._channels = 3
         self._bind()
-        self._ok(self.lib.CameraSdkInit(c_int(0)), "CameraSdkInit")
+        self._ok(self.lib.CameraSdkInit(c_int(1)), "CameraSdkInit")
 
     def _bind(self) -> None:
         lib = self.lib
