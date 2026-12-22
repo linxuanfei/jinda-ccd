@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v109  (2026-12-22)")
+        self.setWindowTitle("JD.vision   v110  (2026-12-22)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1636,72 +1636,17 @@ class MainWindow(QMainWindow):
         return True
 
     def open_camera_settings(self) -> None:
-        """相机设置：触发模式 + 分辨率 + 曝光/增益/帧率（迈德威视）。"""
-        from .camera_dialog import CameraSettingsDialog
+        """相机设置 = 直接打开迈德威视原厂属性页（全部选项，全中文）。"""
         st = self.station
         src = st.source
-        if src is None or not hasattr(src, "apply_tune"):
+        if src is None or not hasattr(src, "show_vendor_setting_page"):
             QMessageBox.information(self, "相机设置", "当前没有连接迈德威视相机（图片模式或未连接）。")
             return
-        cur = {
-            "trigger": getattr(src, "trigger", "continuous"),
-            "exposure_ms": getattr(src, "exposure_ms", None) or 0.3,
-            "gain": getattr(src, "gain", None) or 1.0,
-            "fps": getattr(src, "fps", None) or 0.0,
-            "width": int(getattr(src, "native_width", 0) or 0),
-            "height": int(getattr(src, "native_height", 0) or 0),
-            "auto_exposure": bool(getattr(src, "auto_exposure", False)),
-            "brightness": float(getattr(src, "brightness", 0.0) or 0.0),
-            "contrast": float(getattr(src, "contrast", 1.0) or 1.0),
-        }
-        nw = int(getattr(src, "native_width", 0) or cur["width"] or 2448)
-        nh = int(getattr(src, "native_height", 0) or cur["height"] or 2048)
-        dlg = CameraSettingsDialog(cur, nw, nh, self, source=src)
-        if not dlg.exec():
-            return
-        v = dlg.values()
-        was_running = bool(self.manager.running())
-        if was_running:
-            self.manager.stop_all()
-        msgs = []
         try:
-            try:
-                src.auto_exposure = bool(v.get("auto_exposure"))
-                src._sdk.set_ae(src._handle, 1 if v.get("auto_exposure") else 0)
-            except Exception:                            # noqa: BLE001
-                pass
-            src.apply_tune(exposure_ms=v["exposure_ms"], gain=v["gain"], fps=v["fps"],
-                           trigger=v["trigger"],
-                           brightness=v.get("brightness", 0.0),
-                           contrast=v.get("contrast", 1.0))
-            msgs.append("触发/曝光/增益已下发")
+            src.show_vendor_setting_page(int(self.winId()))
+            self._diag("已打开迈德威视原厂相机属性页")
         except Exception as exc:                         # noqa: BLE001
-            self.statusBar().showMessage(f"相机参数下发失败：{exc}", 8000)
-        if int(v["width"]) != nw or int(v["height"]) != nh or True:
-            if v["width"] and v["height"]:
-                try:
-                    src.set_resolution(int(v["width"]), int(v["height"]))
-                    msgs.append(f"分辨率 {v['width']}×{v['height']} 已下发")
-                except Exception as exc:                 # noqa: BLE001
-                    msgs.append(f"分辨率设置失败：{exc}")
-        src.native_width = int(v["width"] or nw)
-        src.native_height = int(v["height"] or nh)
-        cfg = dict(getattr(st.cfg, "source", {}) or {})
-        cfg.update({"trigger": v["trigger"], "exposure_ms": v["exposure_ms"],
-                    "gain": v["gain"], "fps": v["fps"],
-                    "width": v["width"], "height": v["height"],
-                    "brightness": v.get("brightness", 0.0),
-                    "contrast": v.get("contrast", 1.0)})
-        st.cfg.source = cfg
-        self.settings.set("last_source", cfg)
-        _i = self.cb_trigger.findData(v["trigger"])
-        if _i >= 0:
-            self.cb_trigger.blockSignals(True)
-            self.cb_trigger.setCurrentIndex(_i)
-            self.cb_trigger.blockSignals(False)
-        if was_running:
-            self.start_run()
-        self.statusBar().showMessage("相机设置：" + "；".join(msgs), 8000)
+            QMessageBox.critical(self, "打不开原厂相机设置", str(exc))
 
     def _on_trigger_changed(self) -> None:
         """切换当前机位相机的触发模式（立即下发给相机）。"""
