@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v106  (2026-12-22)")
+        self.setWindowTitle("JD.vision   v107  (2026-12-22)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1290,15 +1290,36 @@ class MainWindow(QMainWindow):
             return
         self.merged_alarm.cfg = AlarmConfig.from_dict(self.settings.alarm_cfg)
         self.manager.start_all(self.cb_mode.currentData())
+        self._set_edit_locked(True)                 # 开始 = 调试完成：检测框操作锁住
         self._update_run_buttons()
         self.statusBar().showMessage("● 已开始运行（整线）")
 
     def stop_run(self) -> None:
         self.manager.stop_all()
+        self._set_edit_locked(False)                # 停止 → 可以编辑检测框
         self._update_run_buttons()
         self.statusBar().showMessage("已停止（实时画面仍保留为预览）", 4000)
         QTimer.singleShot(200, self._ensure_preview)
         self.statusBar().showMessage("已停止")
+
+    def _set_edit_locked(self, on: bool) -> None:
+        """运行(开始)期间锁住画面上的检测框操作；停止后恢复。"""
+        try:
+            self.view.set_edit_locked(bool(on))
+        except Exception:                                # noqa: BLE001
+            pass
+        for _w in (getattr(self, "box_ops", None), getattr(self, "box_filter", None)):
+            if _w is not None:
+                try:
+                    _w.setEnabled(not on)
+                except Exception:                        # noqa: BLE001
+                    pass
+        try:
+            self.statusBar().showMessage(
+                "运行中：检测框已锁定（点【停止】后才能改框）" if on
+                else "已停止：检测框可编辑", 4000)
+        except Exception:                                # noqa: BLE001
+            pass
 
     def step_once(self) -> None:
         """检测一次：只对当前这张测试图片做一次检测，相机不拍照。"""
@@ -1340,6 +1361,7 @@ class MainWindow(QMainWindow):
         self._preview_until = time.time() + 3.0
         self.statusBar().showMessage("已对当前图片检测一次（相机未拍照）", 4000)
         self._poll()
+        QTimer.singleShot(500, self._ensure_preview)      # 相机保持连接：检测完恢复预览
 
     # ------------------------------------------------------------ 触发拍照
     def _grab_station_once(self, idx: int, st, timeout_ms: int = 2500):
@@ -1384,6 +1406,7 @@ class MainWindow(QMainWindow):
         ok = self._grab_station_once(idx, st)
         self.statusBar().showMessage(
             f"已触发 {st.cfg.display_name()} 拍了一张" if ok else "触发一次失败：没有取到画面", 4000)
+        QTimer.singleShot(500, self._ensure_preview)
 
     def trigger_all_cameras(self) -> None:
         """触发所有相机：所有已连接的相机各拍一张照片。"""
@@ -1396,6 +1419,7 @@ class MainWindow(QMainWindow):
             if self._grab_station_once(idx, st):
                 n += 1
         self.statusBar().showMessage(f"已触发 {n} 个相机各拍一张", 5000)
+        QTimer.singleShot(500, self._ensure_preview)
 
     def _show_pick_points(self, result) -> None:
         """把本次检测的抓取中心点画到画面上（品红十字）。"""
@@ -2654,6 +2678,7 @@ class MainWindow(QMainWindow):
         self._reset_after_recipe_switch()
         self._refresh_calib_label()
         self._saved_sig_update()
+        QTimer.singleShot(500, self._ensure_preview)
         self.settings.set("last_recipe", path)
         if self.station.runner.running:
             self.station.open_recorder()
@@ -4403,9 +4428,24 @@ class MainWindow(QMainWindow):
         self._comms = bridge
 
     def _on_io_trigger(self) -> None:
-        """IO 卡收到一次触发信号 → 所有相机各拍一张。"""
-        self.statusBar().showMessage("IO 卡触发：所有相机拍一张", 3000)
-        self.trigger_all_cameras()
+        """IO 卡（PLC）触发：不管自动检测勾没勾，都拍照并检测一次。"""
+        self.statusBar().showMessage("IO 卡触发：所有相机拍一张并检测", 3000)
+        try:
+            if self.manager.running():
+                self.manager.stop_all()
+        except Exception:                                # noqa: BLE001
+            pass
+        n = 0
+        for st in self.manager.stations:
+            if st.source is None:
+                continue
+            try:
+                if st.runner.step(force_detect=True, count=True):
+                    n += 1
+            except Exception:                            # noqa: BLE001
+                pass
+        self.statusBar().showMessage(f"IO 卡触发：{n} 个相机已拍照并检测", 4000)
+        QTimer.singleShot(300, self._ensure_preview)      # 触发后相机/预览继续开着
 
     def start_mask_draw(self) -> None:
         """点【画屏蔽框】后在画面上拖一个矩形：框内像素不参与检测。"""

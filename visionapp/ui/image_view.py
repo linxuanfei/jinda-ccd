@@ -459,6 +459,7 @@ class ImageView(QGraphicsView):
         self._calib_marks: list = []
         self._calib_points: list[tuple[float, float]] = []
         self._select_mode = True        # True=选择/移动（空白框选、框内拖动）；False=画新框
+        self._edit_locked = False        # True=运行中：画面上的框都不许点/拖/画
         self._item_state: dict[str, bool] = {}   # item_id -> 是否 OK（False 画红框）
         self._drag_item_key: str | None = None   # 右键在画面任意处拖动选中的框
         self._drag_item_keys: list[str] = []     # 右键拖动时一起移动的框（多选）
@@ -1100,7 +1101,18 @@ class ImageView(QGraphicsView):
                 best = k
         return best
 
+    def set_edit_locked(self, on: bool) -> None:
+        """运行中锁定：画面上的检测框/直线/屏蔽框都不许点选、拖动、画新框。"""
+        self._edit_locked = bool(on)
+        if on:
+            self._rubber = None
+            self._sel_rubber = None
+            self._manual_line_drag = None
+
     def mousePressEvent(self, event) -> None:      # noqa: N802
+        if getattr(self, "_edit_locked", False):
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.RightButton:
             self._rb_press = QPointF(event.pos())
             item = self._scene.itemAt(self.mapToScene(event.pos()), self.transform())
