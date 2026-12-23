@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v119  (2026-12-23)")
+        self.setWindowTitle("JD.vision   v120  (2026-12-23)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -2186,6 +2186,45 @@ class MainWindow(QMainWindow):
         sp_tb.setToolTip("上下同时向内缩多少像素（屏蔽框里上下多余部分）")
         sp_tb.setValue(int(float(item.params.get("inset_t", 0) or 0)) if item else 0)
         form.addRow("抓取范围·上下各缩", sp_tb)
+
+        # ---- 抓取范围(内缩)实时预览：橙色虚线框（改了数值立刻看到缩到哪里）----
+        def _update_inset_preview(*_a) -> None:
+            try:
+                i0 = cb_item.currentIndex()
+                i1 = cb_to.currentIndex()
+                if i0 < 0 or i1 < 0:
+                    return
+                lo, hi = min(i0, i1), max(i0, i1)
+                _l = _r = int(sp_lr.value())
+                _t = _b = int(sp_tb.value())
+                _rects = []
+                for _it in boxed[lo:hi + 1]:
+                    _rr = _it.roi
+                    if _rr is None or _rr.is_line():
+                        continue
+                    _x0 = _rr.x + _l
+                    _y0 = _rr.y + _t
+                    _x1 = _rr.x + _rr.w - _r
+                    _y1 = _rr.y + _rr.h - _b
+                    if _x1 - _x0 < 2 or _y1 - _y0 < 2:
+                        continue
+                    _rects.append((_x0, _y0, _x1 - _x0, _y1 - _y0))
+                self.tiles[self.active].view.set_inset_preview(_rects)
+            except Exception:                            # noqa: BLE001
+                pass
+
+        sp_lr.valueChanged.connect(_update_inset_preview)
+        sp_tb.valueChanged.connect(_update_inset_preview)
+        cb_item.currentIndexChanged.connect(_update_inset_preview)
+        cb_to.currentIndexChanged.connect(_update_inset_preview)
+        try:
+            dlg.finished.connect(lambda *_: self.tiles[self.active].view.set_inset_preview([]))
+        except Exception:                                # noqa: BLE001
+            pass
+        try:
+            _update_inset_preview()
+        except Exception:                                # noqa: BLE001
+            pass
 
         # ---- 检测区域（黄色大框）----
         row_area = QHBoxLayout()

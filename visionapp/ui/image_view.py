@@ -813,6 +813,38 @@ class ImageView(QGraphicsView):
         except Exception:                                # noqa: BLE001
             pass
 
+    def set_inset_preview(self, rects) -> None:
+        """抓取范围(内缩后)预览：橙色虚线框（对话框拖动数值时实时刷新）。"""
+        for old in getattr(self, "_inset_items", []) or []:
+            try:
+                self._scene.removeItem(old)
+            except Exception:                            # noqa: BLE001
+                pass
+        self._inset_items = []
+        if not rects:
+            return
+        try:
+            for r in rects or []:
+                x, y, w, h = [float(q) for q in r]
+                if w < 1 or h < 1:
+                    continue
+                it = QGraphicsRectItem(x, y, w, h)
+                it.setZValue(19)
+                pen = QPen(QColor("#ff9f1a"))
+                try:
+                    pen.setWidthF(0)                    # 屏幕恒定细线
+                except Exception:                        # noqa: BLE001
+                    pen.setWidth(1)
+                pen.setStyle(Qt.PenStyle.DashLine)
+                it.setPen(pen)
+                it.setBrush(QBrush())
+                it.setAcceptedMouseButtons(_no_mouse_button())
+                it.setAcceptHoverEvents(False)
+                self._scene.addItem(it)
+                self._inset_items.append(it)
+        except Exception:                                # noqa: BLE001
+            pass
+
     def set_pick_points(self, points: list) -> None:
         """把检测出来的抓取中心点画成十字（品红）；两个 path 图元搞定，屏幕大小恒定。"""
         for old in getattr(self, "_pick_pts", []) or []:
