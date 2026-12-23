@@ -349,7 +349,15 @@ def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResu
             x1, y1 = int(_roi.x + _roi.w), int(_roi.y + _roi.h)
         cw = (x1 - x0) / float(cols)
         ch = (y1 - y0) / float(rows)
-        item.roi = _Rect(0, 0, 1, 1)          # 占位，下面逐格处理
+        if cols == 1 and rows == 1:
+            # 只做"抓取范围内缩"（不分割）：用缩小后的区域临时跑一次，
+            # 绝不能改 item.roi（原来会写成 (0,0,1,1) 占位 → 检测框消失/未找到斑块）
+            sub = _Rect(x0, y0, max(1, int(round(x1 - x0))), max(1, int(round(y1 - y0))))
+            _subitem = Item(id=item.id, type=item.type, roi=sub,
+                            params={**p, "grid_cols": 1, "grid_rows": 1,
+                                    "inset_l": 0, "inset_r": 0, "inset_t": 0, "inset_b": 0})
+            return find_blobs(frame, _subitem, {})
+        item.roi = _Rect(0, 0, 1, 1)          # 仅真正的行列分割才用逐格框代替大框
         return _grid_find(frame, item, p, x0, y0, cw, ch, cols, rows)
 
     _fh, _fw = frame.bgr.shape[:2]

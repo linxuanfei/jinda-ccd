@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v118  (2026-12-23)")
+        self.setWindowTitle("JD.vision   v119  (2026-12-23)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -2235,46 +2235,53 @@ class MainWindow(QMainWindow):
         bb.rejected.connect(dlg.reject)
         outer.addWidget(bb)
 
-        if not dlg.exec():
-            return
-        self._push_undo()
-        chosen = next((x for x in self.recipe.items if x.id == cb_item.currentData()), None)
-        _tgt = next((x for x in self.recipe.items if x.id == cb_to.currentData()), None)
-        _i0 = boxed.index(chosen) if chosen in boxed else -1
-        _i1 = boxed.index(_tgt) if _tgt in boxed else _i0
-        if _i0 > _i1 and _i0 >= 0:
-            _i0, _i1 = _i1, _i0
-        _range = boxed[_i0:_i1 + 1] if _i0 >= 0 else []
-        _rot = int(cb_rot.currentData() or 0)
-        for _it in _range:
-            if _it.roi is None or _it.roi.is_line():
-                continue                          # 基准线/直线不参与"抓取范围内缩"
-            _it.params["inset_l"] = int(sp_lr.value())
-            _it.params["inset_r"] = int(sp_lr.value())
-            _it.params["inset_t"] = int(sp_tb.value())
-            _it.params["inset_b"] = int(sp_tb.value())
-            if _rot and _it.roi is not None and not _it.roi.is_line():
-                _r = _it.roi
-                _cx, _cy = _r.x + _r.w / 2.0, _r.y + _r.h / 2.0
-                _nw, _nh = _r.h, _r.w
-                _it.roi = Rect(int(round(_cx - _nw / 2.0)), int(round(_cy - _nh / 2.0)), _nw, _nh)
-                _it.params["cells"] = []
-                _it.params["_rot_dir"] = "H" if _rot == 1 else "V"
-        if chosen is not None and _range:
-            try:
-                self.list_items.setCurrentRow(self.recipe.items.index(chosen))
-            except ValueError:
-                pass
-        if len(_range) > 1:
-            self.statusBar().showMessage(f"已批量应用：{len(_range)} 个框（起始框~结束框）", 5000)
-        self._box_dlg_item = chosen
-        item = chosen
-        loc = dict(self.recipe.locator or {})
-        loc["score"] = int(sp_score.value())
-        self.recipe.locator = loc
-        self._refresh_item_list(select=self._current_index())
-        self._sync_view()
-        self._schedule_preview()
+        def _apply_box_settings() -> None:
+            self._push_undo()
+            chosen = next((x for x in self.recipe.items if x.id == cb_item.currentData()), None)
+            _tgt = next((x for x in self.recipe.items if x.id == cb_to.currentData()), None)
+            _i0 = boxed.index(chosen) if chosen in boxed else -1
+            _i1 = boxed.index(_tgt) if _tgt in boxed else _i0
+            if _i0 > _i1 and _i0 >= 0:
+                _i0, _i1 = _i1, _i0
+            _range = boxed[_i0:_i1 + 1] if _i0 >= 0 else []
+            _rot = int(cb_rot.currentData() or 0)
+            for _it in _range:
+                if _it.roi is None or _it.roi.is_line():
+                    continue                          # 基准线/直线不参与"抓取范围内缩"
+                _it.params["inset_l"] = int(sp_lr.value())
+                _it.params["inset_r"] = int(sp_lr.value())
+                _it.params["inset_t"] = int(sp_tb.value())
+                _it.params["inset_b"] = int(sp_tb.value())
+                if _rot and _it.roi is not None and not _it.roi.is_line():
+                    _r = _it.roi
+                    _cx, _cy = _r.x + _r.w / 2.0, _r.y + _r.h / 2.0
+                    _nw, _nh = _r.h, _r.w
+                    _it.roi = Rect(int(round(_cx - _nw / 2.0)), int(round(_cy - _nh / 2.0)), _nw, _nh)
+                    _it.params["cells"] = []
+                    _it.params["_rot_dir"] = "H" if _rot == 1 else "V"
+            if chosen is not None and _range:
+                try:
+                    self.list_items.setCurrentRow(self.recipe.items.index(chosen))
+                except ValueError:
+                    pass
+            if len(_range) > 1:
+                self.statusBar().showMessage(f"已批量应用：{len(_range)} 个框（起始框~结束框）", 5000)
+            self._box_dlg_item = chosen
+            item = chosen
+            loc = dict(self.recipe.locator or {})
+            loc["score"] = int(sp_score.value())
+            self.recipe.locator = loc
+            self._refresh_item_list(select=self._current_index())
+            self._sync_view()
+            self._schedule_preview()
+
+        dlg.accepted.connect(lambda: _apply_box_settings())
+        try:
+            dlg.setWindowModality(Qt.WindowModality.NonModal)   # 非模态：可以继续拖动/点击画面
+        except Exception:                                # noqa: BLE001
+            pass
+        self._box_settings_dlg = dlg
+        dlg.show()
 
     # ---------------------------------------------------------------- 检测区域
     def _last_frame_bgr(self):
