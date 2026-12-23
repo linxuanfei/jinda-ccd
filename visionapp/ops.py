@@ -268,26 +268,36 @@ def contour_pick(c, zone_key: str, ox: float = 0.0, oy: float = 0.0,
     xs, ys = pts[:, 0], pts[:, 1]
     midx = float(xs.mean()) if cx is None else float(cx)
     midy = float(ys.mean())
+    # v121 精度：极值边上取平均前先限定在"质心轴附近的中间带"，
+    # 避免边上孤立毛刺/噪声点把平均值拽偏（抓取点跑到一边/偏上）。
+    _w = float(xs.max() - xs.min())
+    _h = float(ys.max() - ys.min())
+    _bx = max(2.0, 0.25 * _w)
+    _by = max(2.0, 0.25 * _h)
     if zone_key == "top":
         yy = float(ys.min())
-        sel = ys <= yy + 1.0
-        xs2 = xs[sel]
-        return float(xs2.mean()) + ox, yy + oy - offset
+        sel = (ys <= yy + 1.0) & (np.abs(xs - midx) <= _bx)
+        if not sel.any():
+            sel = ys <= yy + 1.0
+        return float(xs[sel].mean()) + ox, yy + oy - offset
     if zone_key == "bottom":
         yy = float(ys.max())
-        sel = ys >= yy - 1.0
-        xs2 = xs[sel]
-        return float(xs2.mean()) + ox, yy + oy + offset
+        sel = (ys >= yy - 1.0) & (np.abs(xs - midx) <= _bx)
+        if not sel.any():
+            sel = ys >= yy - 1.0
+        return float(xs[sel].mean()) + ox, yy + oy + offset
     if zone_key == "left":
         xx = float(xs.min())
-        sel = xs <= xx + 1.0
-        ys2 = ys[sel]
-        return xx + ox - offset, float(ys2.mean()) + oy
+        sel = (xs <= xx + 1.0) & (np.abs(ys - midy) <= _by)
+        if not sel.any():
+            sel = xs <= xx + 1.0
+        return xx + ox - offset, float(ys[sel].mean()) + oy
     if zone_key == "right":
         xx = float(xs.max())
-        sel = xs >= xx - 1.0
-        ys2 = ys[sel]
-        return xx + ox + offset, float(ys2.mean()) + oy
+        sel = (xs >= xx - 1.0) & (np.abs(ys - midy) <= _by)
+        if not sel.any():
+            sel = xs >= xx - 1.0
+        return xx + ox + offset, float(ys[sel].mean()) + oy
     return midx + ox, midy + oy
 
 
