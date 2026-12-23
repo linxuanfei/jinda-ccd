@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v111  (2026-12-22)")
+        self.setWindowTitle("JD.vision   v112  (2026-12-23)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -438,6 +438,7 @@ class MainWindow(QMainWindow):
         a_rec = menu_admin.addAction("记录设置…", self.open_record_settings)
         a_out = menu_admin.addAction("输出/报警…", self.open_output_settings)
         menu_admin.addAction("PLC / IO 卡通讯…", self.open_comms_settings)
+        menu_admin.addAction("时间设置…", self.open_time_settings)
         menu_admin.addSeparator()
         a_box = menu_admin.addAction("检测框设置…", self.open_box_settings)
         a_trk = menu_admin.addAction("跟踪设置…", self.open_track_settings)
@@ -4361,6 +4362,37 @@ class MainWindow(QMainWindow):
             pass
 
     # ------------------------------------------------------------ PLC / IO 卡通讯
+    def open_time_settings(self) -> None:
+        """时间设置：输入延时 / 输出延时 / 触发时间（单位 ms，默认 10，下限 0.1）。"""
+        from ..qtcompat import (QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel)
+        cur = dict(self.settings.get("timing", {}) or {})
+        dlg = QDialog(self)
+        dlg.setWindowTitle("时间设置")
+        dlg.resize(380, 220)
+        form = QFormLayout(dlg)
+        sp_in = QDoubleSpinBox(); sp_in.setRange(0.1, 600000.0); sp_in.setDecimals(1); sp_in.setSuffix(" ms")
+        sp_in.setValue(float(cur.get("in_delay_ms", 10.0) or 10.0))
+        sp_out = QDoubleSpinBox(); sp_out.setRange(0.1, 600000.0); sp_out.setDecimals(1); sp_out.setSuffix(" ms")
+        sp_out.setValue(float(cur.get("out_delay_ms", 10.0) or 10.0))
+        sp_trig = QDoubleSpinBox(); sp_trig.setRange(0.1, 600000.0); sp_trig.setDecimals(1); sp_trig.setSuffix(" ms")
+        sp_trig.setValue(float(cur.get("trigger_ms", 10.0) or 10.0))
+        form.addRow("输入延时", sp_in)
+        form.addRow("输出延时", sp_out)
+        form.addRow("触发时间", sp_trig)
+        tip = QLabel("单位：毫秒(ms)；默认 10；下限 0.1")
+        form.addRow(tip)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        form.addRow(bb)
+        if not dlg.exec():
+            return
+        vals = {"in_delay_ms": float(sp_in.value()), "out_delay_ms": float(sp_out.value()),
+                "trigger_ms": float(sp_trig.value())}
+        self.settings.set("timing", vals)
+        self.statusBar().showMessage(
+            f"时间设置已保存：输入延时 {vals['in_delay_ms']:g} ms，输出延时 {vals['out_delay_ms']:g} ms，触发时间 {vals['trigger_ms']:g} ms", 6000)
+
     def open_comms_settings(self) -> None:
         """PLC / IO 卡通讯设置（Modbus TCP）。"""
         from ..comms import IoCardConfig, PlcConfig
