@@ -29,6 +29,7 @@ class Recipe:
     rules: list[dict] = field(default_factory=list)        # 规则设定
     frame_width: int = 0                       # 画框时画面的宽度（分辨率变化时按比例缩放）
     masks: list[list[int]] = field(default_factory=list)   # 屏蔽框 [x,y,w,h]：框内像素不参与检测
+    calibrations: dict[str, Any] = field(default_factory=dict)   # 各相机标定 {相机号: 标定字典} —— 相机一/二分开
 
     # ---------------------------------------------------------------- 序列化
     @classmethod
@@ -79,6 +80,7 @@ class Recipe:
             calibration=Calibration.from_dict(data.get("calibration")),
             frame_width=int(data.get("frame_width", 0) or 0),
             masks=[list(x) for x in (data.get("masks") or [])],
+            calibrations=dict(data.get("calibrations") or {}),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -93,6 +95,7 @@ class Recipe:
             "rules": list(self.rules or []),
             "frame_width": int(self.frame_width or 0),
             "masks": [list(x) for x in (self.masks or [])],
+            "calibrations": dict(self.calibrations or {}),
             "items": [
                 {
                     "id": it.id,
@@ -140,8 +143,13 @@ class Recipe:
         return True
 
     def save(self, path: str) -> None:
+        """安全保存：先写 .tmp → 校验 → 再原子替换；保留 .bak 备份（防断电写坏模板）。"""
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        # 覆盖前留一份备份，防止误保存把配方冲掉
+        data = json.dumps(self.to_dict(), ensure_ascii=False, indent=2)
+        # 先自检：能重新解析、检测项数与当前一致，才允许覆盖原文件
+        chk = json.loads(data)
+        if len(chk.get("items", [])) != len(self.items):
+            raise IOError("模板自检失败：序列化后的检测项数量不一致，已取消保存")
         if os.path.exists(path):
             try:
                 with open(path, "r", encoding="utf-8") as f:
@@ -150,8 +158,15 @@ class Recipe:
                     f.write(old)
             except Exception:                          # noqa: BLE001
                 pass
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(self.to_dict(), f, ensure_ascii=False, indent=2)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(data)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except Exception:                          # noqa: BLE001
+                pass
+        os.replace(tmp, path)
 
     @classmethod
     def load(cls, path: str) -> "Recipe":

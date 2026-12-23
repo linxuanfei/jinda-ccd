@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v115  (2026-12-23)")
+        self.setWindowTitle("JD.vision   v116  (2026-12-23)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1203,11 +1203,48 @@ class MainWindow(QMainWindow):
         except Exception:                                # noqa: BLE001
             pass
 
+    def _calib_key(self) -> str:
+        return str(int(getattr(self, "active", 0)) + 1)
+
+    def _store_active_calibration(self) -> None:
+        """把当前相机(机位)的标定存进 recipe.calibrations["相机号"]。"""
+        try:
+            r = self.station.recipe
+            cals = getattr(r, "calibrations", None)
+            if cals is None:
+                r.calibrations = cals = {}
+            cals[self._calib_key()] = r.calibration.to_dict()
+        except Exception:                                # noqa: BLE001
+            pass
+
+    def _load_station_calibration(self) -> None:
+        """切到某相机时，加载这台相机自己的标定。"""
+        try:
+            r = self.station.recipe
+            cals = getattr(r, "calibrations", None) or {}
+            d = cals.get(self._calib_key())
+            if d:
+                r.calibration = Calibration.from_dict(d)
+        except Exception:                                # noqa: BLE001
+            pass
+
+    def _merge_all_calibrations(self) -> None:
+        """保存前：把所有机位当前(内存里)的标定汇总进 recipe.calibrations。"""
+        try:
+            cals = dict(getattr(self.recipe, "calibrations", {}) or {})
+            for i, st in enumerate(self.manager.stations):
+                cals[str(i + 1)] = st.recipe.calibration.to_dict()
+            self.recipe.calibrations = cals
+        except Exception:                                # noqa: BLE001
+            pass
+
     def _on_station_changed(self, idx: int) -> None:
         self._sync_trigger_combo()
         if self._building or not (0 <= idx < len(self.tiles)):
             return
+        self._store_active_calibration()                 # 先存旧相机的标定
         self.active = idx
+        self._load_station_calibration()                 # 再载入新相机自己的标定
         for i, tile in enumerate(self.tiles):
             tile.set_active(i == idx)
         self._refresh_item_list()
@@ -4234,6 +4271,7 @@ class MainWindow(QMainWindow):
         if ok and known > 0:
             try:
                 self.recipe.calibration.set_by_two_points(p1, p2, known, axis="auto")
+                self._store_active_calibration()
                 self.statusBar().showMessage(f"标定完成：{self.recipe.calibration.describe()}", 8000)
             except ValueError as exc:
                 self.statusBar().showMessage(f"标定失败：{exc}", 6000)
@@ -4248,6 +4286,7 @@ class MainWindow(QMainWindow):
         dlg = CalibrationDialog(self.recipe.calibration, self)
         if dlg.exec() and dlg.result_cal is not None:
             self.recipe.calibration = dlg.result_cal
+            self._store_active_calibration()
             self._refresh_calib_label()
             self.statusBar().showMessage(f"标定已更新：{self.recipe.calibration.describe()}", 8000)
 
@@ -4429,7 +4468,7 @@ class MainWindow(QMainWindow):
         dlg.setWindowTitle("相机窗口设置")
         dlg.resize(360, 190)
         form = QFormLayout(dlg)
-        sp_cnt = QSpinBox(); sp_cnt.setRange(1, 8)
+        sp_cnt = QSpinBox(); sp_cnt.setRange(1, 32)      # 上限加大：相机多的时候自己设几个
         sp_cnt.setValue(int(lay.get("count", len(self.manager.stations)) or len(self.manager.stations)))
         cb_mode = QComboBox()
         cb_mode.addItem("平铺（多窗口铺开）", "tile")
@@ -4456,6 +4495,7 @@ class MainWindow(QMainWindow):
         try:
             lay = dict(self.settings.get("window_layout", {}) or {})
             count = int(lay.get("count", len(self.tiles)) or len(self.tiles))
+            count = max(1, min(count, 64))
             mode = str(lay.get("mode", "tile") or "tile")
             for i, tile in enumerate(self.tiles):
                 tile.setVisible(i < count)
@@ -4635,9 +4675,10 @@ class MainWindow(QMainWindow):
 
     def clear_calibration(self) -> None:
         self.recipe.calibration = Calibration()
+        self._store_active_calibration()
         self.view.clear_calib_marks()
         self._refresh_calib_label()
-        self.statusBar().showMessage("标定已清除", 4000)
+        self.statusBar().showMessage("标定已清除（仅当前相机）", 4000)
 
     def _show_calib_marks(self) -> None:
         cal = self.recipe.calibration
@@ -4647,6 +4688,12 @@ class MainWindow(QMainWindow):
             self.view.clear_calib_marks()
 
     def _refresh_calib_label(self) -> None:
+        try:
+            _cals = getattr(self.recipe, "calibrations", None) or {}
+            if self._calib_key() in _cals:
+                self._load_station_calibration()
+        except Exception:                                # noqa: BLE001
+            pass
         cal = self.recipe.calibration
         label = "标定：" + (cal.describe() if cal.valid else "未标定")
         self.lbl_calib.setText(label)
@@ -4696,7 +4743,15 @@ class MainWindow(QMainWindow):
             self.save_recipe_as()
             return
         try:
+            self._merge_all_calibrations()
             self.recipe.save(path)
+            try:                                          # 保存后读回验证：项数一致才算成功
+                _back = Recipe.load(path)
+                if len(_back.items) != len(self.recipe.items):
+                    raise IOError("保存后读回的检测项数量不一致")
+            except Exception as _ve:                     # noqa: BLE001
+                QMessageBox.critical(self, "保存校验失败", f"保存后校验失败：{_ve}\n原模板备份在 {path}.bak")
+                return
             self.station.recipe_path = path
             self._saved_sig_update()
             self.statusBar().showMessage(f"已保存 {path}", 4000)
@@ -4806,10 +4861,17 @@ class MainWindow(QMainWindow):
         return False
 
     def closeEvent(self, event) -> None:               # noqa: N802
-        if any(it.roi is not None for it in self.recipe.items) and not self._ask_save_before("关闭软件"):
+        # 运行中(点了开始) 不允许直接关：提示先停止；已停止 → 直接关，不再询问保存
+        if getattr(self, "_run_active", False):
+            try:
+                from ..qtcompat import QMessageBox as _MB
+                _MB.warning(self, "无法关闭", "请先停止运行软件")
+            except Exception:                            # noqa: BLE001
+                pass
             event.ignore()
             return
         try:
+            self._store_active_calibration()
             self.manager.stop_all()
             self.manager.close_all()
             self.settings.save()
