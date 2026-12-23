@@ -240,7 +240,7 @@ def _summary(devices: list[dict[str, Any]]) -> str:
 
 
 def pick_device(devices: list[dict[str, Any]], serial: str = "",
-                model: str = "", index: int = 0) -> dict[str, Any]:
+                model: str = "", index: int = 0, name: str = "") -> dict[str, Any]:
     """按序列号 → 型号 → 序号选相机；对不上就报错，不打开旁边那台。"""
     if not devices:
         raise MindVisionError(
@@ -259,6 +259,13 @@ def pick_device(devices: list[dict[str, Any]], serial: str = "",
                     f"序列号 {serial} 的型号是 {hits[0].get('model') or '未知'}，不是 {model}。")
             return named[0]
         return hits[0]
+    if name:
+        _nm = str(name).strip().lower()
+        _hits = [d for d in devices if str(d.get("friendly") or "").strip().lower() == _nm]
+        if not _hits:
+            _hits = [d for d in devices if _nm and _nm in str(d.get("friendly") or "").strip().lower()]
+        if _hits:
+            return _hits[0]
     if model:
         hits = [d for d in devices if model in str(d.get("model") or "")]
         if not hits:
@@ -924,6 +931,7 @@ class MindVisionSource(FrameSource):
     ):
         self.index = int(index)
         self.serial = str(serial or "")
+        self.name = str(name or "")              # 驱动里给相机改的名字(如 1/2/3/4)
         self.model = str(model or "")
         if exposure_ms is not None:
             self.exposure_ms = float(exposure_ms)
@@ -979,7 +987,7 @@ class MindVisionSource(FrameSource):
             self._sdk = load_sdk(self._sdk_path or None)
         self._backend_kind = getattr(self._sdk, "kind", "")
         devices = self._sdk.enumerate()
-        dev = pick_device(devices, self.serial, self.model, self.index)
+        dev = pick_device(devices, self.serial, self.model, self.index, getattr(self, "name", ""))
         self._handle = int(self._sdk.open(dev))
         self.serial = str(dev.get("serial") or self.serial)
         self.model = str(dev.get("model") or self.model)

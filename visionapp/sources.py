@@ -330,6 +330,7 @@ def source_from_config(cfg: dict[str, Any]) -> FrameSource:
             fps=float(cfg.get("fps", 0) or 0),
             trigger=cfg.get("trigger", "hardware") or "hardware",
             sdk_path=cfg.get("sdk_path", "") or "",
+            name=str(cfg.get("name", "") or ""),
         )
     raise ValueError(f"未知帧源: {kind}")
 

@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v116  (2026-12-23)")
+        self.setWindowTitle("JD.vision   v117  (2026-12-23)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1690,21 +1690,36 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"界面缩放 {int(round(val * 100))}%（Ctrl+= 放大 / Ctrl+- 缩小 / Ctrl+0 复位）", 5000)
 
     def _reopen_camera(self) -> bool:
-        """从"图片模式"切回真实相机（打开相机并开始预览）。"""
-        from ..sources import build_source
+        """从"图片模式"切回真实相机：相机源没关的话直接恢复预览（不用重开、不用重连）。"""
+        from .dialogs import build_source
 
+        st = self.station
+        if st.source is not None and getattr(st.source, "kind", "") != "folder":
+            try:
+                if getattr(self, "_img_src", None) is not None:
+                    try:
+                        self._img_src.close()
+                    except Exception:                        # noqa: BLE001
+                        pass
+                    self._img_src = None
+                self._image_mode = False
+                self._sync_trigger_combo()
+                QTimer.singleShot(300, self._ensure_preview)
+                self.statusBar().showMessage("已切回相机实时画面（相机一直连着）", 5000)
+                return True
+            except Exception:                            # noqa: BLE001
+                pass
         cfg = dict(self.settings.get("last_source", {}) or {})
         if cfg.get("kind") != "mindvision":
             cfg = {"kind": "mindvision", "serial": "056082520586",
                    "model": "MV-GE507GC", "exposure_ms": 100.0, "gain": 0,
                    "trigger": "hardware"}
-        st = self.station
         try:
-            st.runner.stop()
+            st.runner.stop(wait=False)
             st.close_source()
             src = build_source(cfg)
             src.open()
-        except Exception as exc:                        # noqa: BLE001
+        except Exception as exc:                          # noqa: BLE001
             self.statusBar().showMessage(f"切回相机失败：{exc}", 8000)
             return False
         st.source = src
@@ -1712,7 +1727,7 @@ class MainWindow(QMainWindow):
         st.cfg.source = {k: v for k, v in cfg.items()}
         self._image_mode = False
         self._sync_trigger_combo()
-        self._ensure_preview()
+        QTimer.singleShot(300, self._ensure_preview)
         self.statusBar().showMessage("已切回相机，开始实时采集", 6000)
         return True
 
@@ -2003,6 +2018,11 @@ class MainWindow(QMainWindow):
         st.source = src
         st.runner.set_source(src)
         self._ensure_preview()
+        try:                                              # 连接成功就写进 line.json：下次打开自动连
+            self.manager.line.save(self.line_path)
+            self.settings.save()
+        except Exception:                                     # noqa: BLE001
+            pass
         info = src.info
         note = "" if accepted else "（设置未改动，已重新连接）"
         self.statusBar().showMessage(
@@ -2020,26 +2040,27 @@ class MainWindow(QMainWindow):
         self._load_image_path(path)
 
     def _load_image_path(self, path: str) -> None:
+        """打开图片/图库：只是"看图+检测这张图"，**不动相机**（相机保持连接，随时能切回来）。"""
         from ..sources import open_source
 
         st = self.station
         try:
-            st.runner.stop()
-        except Exception:                                  # noqa: BLE001
+            if st.runner.running:
+                st.runner.stop(wait=False)
+        except Exception:                                    # noqa: BLE001
             pass
         try:
-            st.close_source()
             src = open_source("folder", path=path)
             try:
-                src.loop = False        # 单张图不循环，避免画面来回切换
+                src.loop = False        # 单张图不循环
             except Exception:           # noqa: BLE001
                 pass
             src.open()
-        except Exception as exc:                           # noqa: BLE001
+        except Exception as exc:                             # noqa: BLE001
             QMessageBox.critical(self, "打不开这张图", f"{path}\n\n{exc}")
             return
-        st.source = src
-        st.runner.set_source(src)
+        self._img_src = src
+        self._image_mode = True        # 看图模式：只停预览，相机源仍在 st.source
         low = path.replace("/", "\\").lower()
         if ("\\ng\\" in low or "\\ok\\" in low) and "\\results\\" in low:
             QMessageBox.information(
@@ -2047,15 +2068,16 @@ class MainWindow(QMainWindow):
                 "你打开的是保存过的检测结果图（图片本身已经画了红框和编号）。\n\n"
                 "如果要重新调框/调阈值，建议打开【原始图片】（相机采集的原图），\n"
                 "否则画面上的红框是图片自带的内容，不是软件新画的。")
-        st.cfg.source = {"kind": "folder", "path": path}
-        self._image_mode = True        # 图片模式：不跑连续预览
         self._sync_trigger_combo()
         self._show_one_frame()
 
     def _show_one_frame(self) -> None:
         """读一帧、跑一次检测、把结果显示出来（不写记录）。"""
         st = self.station
-        src = st.source
+        if getattr(self, "_image_mode", False):
+            src = getattr(self, "_img_src", None)
+        else:
+            src = st.source
         if src is None:
             return
         try:
@@ -2081,7 +2103,7 @@ class MainWindow(QMainWindow):
             f"已打开图片：{getattr(src, 'path', '')}（{frame.bgr.shape[1]}x{frame.bgr.shape[0]}）", 6000)
 
     def open_ng_gallery(self) -> None:
-        """NG 图库：停机也能看历史 NG 图；选一张可载入当前机位重新调试。"""
+        """NG 图库：停机也能看历史 NG 图；选一张可载入重新调试（不动相机连接）。"""
         from .ng_gallery import NgGalleryDialog
 
         root = self.settings.get("results_root", "results")
@@ -2096,21 +2118,18 @@ class MainWindow(QMainWindow):
 
         try:
             if st.runner.running:
-                st.stop()
-            st.close_source()
+                st.runner.stop(wait=False)
             src = open_source("folder", path=img_dir)
             src.open()
-        except Exception as exc:                        # noqa: BLE001
+        except Exception as exc:                            # noqa: BLE001
             QMessageBox.critical(self, "载入失败", str(exc))
             return
-        st.source = src
-        st.runner.set_source(src)
-        st.cfg.source = {"kind": "folder", "path": img_dir}
+        self._img_src = src
+        self._image_mode = True              # 相机源 st.source 保持不动（还连着）
         self._sync_trigger_combo()
-        # 载入图片后自动出图（不用再点开始/单帧）
         QTimer.singleShot(300, self._show_one_frame)
         self.statusBar().showMessage(
-            f"已载入 NG 图回放：{os.path.basename(img_dir)}（改参数后点【单帧】复现）", 8000)
+            f"已载入 NG 图回放：{os.path.basename(img_dir)}（相机保持连接，点相机设置/切触发模式可回实时）", 8000)
 
     def open_box_settings(self) -> None:
         """检测框设置：分割小框 / 抓取范围 / 检测区域 / 定位模板 / 匹配阈值。"""
