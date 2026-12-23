@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v112  (2026-12-23)")
+        self.setWindowTitle("JD.vision   v113  (2026-12-23)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -419,7 +419,7 @@ class MainWindow(QMainWindow):
 
         # 管理组收进下拉菜单：字放大后工具条要省地方（配方管理/相机/记录/输出/产线/权限）
         btn_admin = QToolButton()
-        btn_admin.setText(" 管理 ▾ ")
+        btn_admin.setText(" 系统 ▾ ")
         btn_admin.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         btn_admin.setToolTip("配方管理 / 相机 / 通用设置 / 记录设置 / 输出报警")
 
@@ -435,14 +435,13 @@ class MainWindow(QMainWindow):
         tb.addAction(self.act_login)
         menu_admin = QMenu(btn_admin)
         a_cam = menu_admin.addAction("相机…", self.open_source_dialog)
-        a_rec = menu_admin.addAction("记录设置…", self.open_record_settings)
         a_out = menu_admin.addAction("输出/报警…", self.open_output_settings)
         menu_admin.addAction("PLC / IO 卡通讯…", self.open_comms_settings)
         menu_admin.addAction("时间设置…", self.open_time_settings)
+        menu_admin.addAction("相机窗口设置…", self.open_window_layout_settings)
         menu_admin.addSeparator()
-        a_box = menu_admin.addAction("检测框设置…", self.open_box_settings)
         a_trk = menu_admin.addAction("跟踪设置…", self.open_track_settings)
-        a_gen = menu_admin.addAction("通用设置…", self.open_general_settings)
+        a_gen = menu_admin.addAction("记录 / 通用设置…", self.open_general_settings)
         a_ov = menu_admin.addAction("画面显示…（字号/位置）", self.open_overlay_settings)
         a_img = menu_admin.addAction("打开图片…（文件/文件夹）", self.open_image_file)
 
@@ -456,7 +455,7 @@ class MainWindow(QMainWindow):
         self._tb2 = tb2
         tb2.setMovable(False)
         tb2.setObjectName("toolbarEdit")
-        self._edit_actions += [a_cam, a_rec, a_out]
+        self._edit_actions += [a_cam, a_out]
 
         # 批量对齐：全部平铺在工具条上（点一下就对齐，不用先开下拉）
         self._align_actions = []
@@ -1057,10 +1056,15 @@ class MainWindow(QMainWindow):
             ov.addWidget(g_n)
             self.box_ops = ops
 
-            # tb2 第二排留空（预留以后加东西）；标定已挪到第一排相机设置后面
+            # tb2 第二排：放【旋转设置】（原检测框设置，去掉了行列分割）
             try:
                 for _a in list(self._tb2.actions()):
                     self._tb2.removeAction(_a)
+                _rot = QAction("旋转设置", self)
+                _rot.setToolTip("检测框设置：抓取范围/检测区域/定位模板/画框旋转")
+                _rot.triggered.connect(self.open_box_settings)
+                self._tb2.addAction(_rot)
+                self.act_rot_settings = _rot
                 self._tb2.setVisible(True)
                 self._tb2.setMinimumHeight(6)
                 _tb0 = getattr(self, "_tb", None)
@@ -1186,6 +1190,10 @@ class MainWindow(QMainWindow):
             self.cb_station.addItem(f"相机{i + 1}")
         self.cb_station.setCurrentIndex(self.active)
         self._building = False
+        try:
+            self._apply_window_layout()
+        except Exception:                                # noqa: BLE001
+            pass
 
     def _on_station_changed(self, idx: int) -> None:
         self._sync_trigger_combo()
@@ -1290,11 +1298,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "无法运行", "没有可用的相机/帧源，请先点“相机”连接")
             return
         if self.manager.running():
-            # 正在跑的只是"自动预览"线程（auto_detect=False）→ 停掉它，下面按正式运行重启
-            try:
-                self.manager.stop_all()
-            except Exception:                            # noqa: BLE001
-                pass
+            # 正在跑的只是"自动预览"线程（auto_detect=False）→ 不等 join，直接停掉再正式启动
+            self._stop_all_nowait()
         self.merged_alarm.cfg = AlarmConfig.from_dict(self.settings.alarm_cfg)
         self.manager.start_all(self.cb_mode.currentData())
         self._run_active = True
@@ -1302,9 +1307,25 @@ class MainWindow(QMainWindow):
         self._update_run_buttons()
         self.statusBar().showMessage("● 已开始运行（整线）")
 
+    def _stop_all_nowait(self) -> None:
+        """停止所有机位：不等采集线程 join（原来最多卡 3 秒），界面立刻响应。"""
+        for st in self.manager.stations:
+            try:
+                st.runner.stop(wait=False)
+            except Exception:                            # noqa: BLE001
+                pass
+            try:
+                st.recorder.close()
+            except Exception:                            # noqa: BLE001
+                pass
+            try:
+                st.outputs.close()
+            except Exception:                            # noqa: BLE001
+                pass
+
     def stop_run(self) -> None:
         self._run_active = False
-        self.manager.stop_all()
+        self._stop_all_nowait()
         self._set_edit_locked(False)                # 停止 → 可以编辑检测框
         self._update_run_buttons()
         self.statusBar().showMessage("已停止（实时画面仍保留为预览）", 4000)
@@ -4362,6 +4383,56 @@ class MainWindow(QMainWindow):
             pass
 
     # ------------------------------------------------------------ PLC / IO 卡通讯
+    def open_window_layout_settings(self) -> None:
+        """相机窗口设置：相机个数 + 平铺 / 重叠窗口。"""
+        from ..qtcompat import QDialog, QDialogButtonBox, QLabel, QSpinBox, QComboBox, QFormLayout
+        lay = dict(self.settings.get("window_layout", {}) or {})
+        dlg = QDialog(self)
+        dlg.setWindowTitle("相机窗口设置")
+        dlg.resize(360, 190)
+        form = QFormLayout(dlg)
+        sp_cnt = QSpinBox(); sp_cnt.setRange(1, 8)
+        sp_cnt.setValue(int(lay.get("count", len(self.manager.stations)) or len(self.manager.stations)))
+        cb_mode = QComboBox()
+        cb_mode.addItem("平铺（多窗口铺开）", "tile")
+        cb_mode.addItem("重叠窗口（叠在一起）", "overlap")
+        _i = cb_mode.findData(str(lay.get("mode", "tile")))
+        if _i >= 0:
+            cb_mode.setCurrentIndex(_i)
+        form.addRow("相机个数", sp_cnt)
+        form.addRow("窗口方式", cb_mode)
+        form.addRow(QLabel("多相机时选择窗口排布方式；单相机不受影响"))
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        form.addRow(bb)
+        if not dlg.exec():
+            return
+        vals = {"count": int(sp_cnt.value()), "mode": str(cb_mode.currentData() or "tile")}
+        self.settings.set("window_layout", vals)
+        self._apply_window_layout()
+        self.statusBar().showMessage(
+            f"相机窗口设置已保存：{vals['count']} 个相机，{'重叠窗口' if vals['mode'] == 'overlap' else '平铺'}", 5000)
+
+    def _apply_window_layout(self) -> None:
+        try:
+            lay = dict(self.settings.get("window_layout", {}) or {})
+            count = int(lay.get("count", len(self.tiles)) or len(self.tiles))
+            mode = str(lay.get("mode", "tile") or "tile")
+            for i, tile in enumerate(self.tiles):
+                tile.setVisible(i < count)
+            for i in reversed(range(self.grid.count())):
+                self.grid.takeAt(i)
+            if mode == "overlap":
+                for tile in self.tiles:
+                    self.grid.addWidget(tile, 0, 0)
+            else:
+                cols = 3 if len(self.tiles) > 2 else 1
+                for idx, tile in enumerate(self.tiles):
+                    self.grid.addWidget(tile, idx // cols, idx % cols)
+        except Exception:                                # noqa: BLE001
+            pass
+
     def open_time_settings(self) -> None:
         """时间设置：输入延时 / 输出延时 / 触发时间（单位 ms，默认 10，下限 0.1）。"""
         from ..qtcompat import (QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel)
