@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v124  (2026-12-23)")
+        self.setWindowTitle("JD.vision   v125  (2026-12-24)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -793,6 +793,18 @@ class MainWindow(QMainWindow):
                    "白色左侧", "白色右侧", "黑色左侧", "黑色右侧"):
             self.cb_pick_dir.addItem(_t)
         dg.addWidget(self.cb_pick_dir, 3, 1, 1, 3)
+        try:
+            _por = dg.rowCount()
+            dg.addWidget(QLabel("抓取位置·额外偏移(px)"), _por, 0)
+            self.sp_pick_offset = QDoubleSpinBox()
+            self.sp_pick_offset.setRange(-2000.0, 2000.0)
+            self.sp_pick_offset.setDecimals(1)
+            self.sp_pick_offset.setSingleStep(1.0)
+            self.sp_pick_offset.setToolTip("正值=沿抓取方向往外/下多抓几个像素；负值=往里缩；0=正好在边界")
+            self.sp_pick_offset.valueChanged.connect(self._on_pick_offset_changed)
+            dg.addWidget(self.sp_pick_offset, _por, 1, 1, 3)
+        except Exception:
+            pass
 
         self.ck_det_force_h = QCheckBox("强制水平"); self.ck_det_force_h.setChecked(True)
         self.ck_det_force_v = QCheckBox("强制垂直"); self.ck_det_force_v.setChecked(True)
@@ -979,12 +991,19 @@ class MainWindow(QMainWindow):
             ["备注", "对象", "基准", "设计值", "实测", "判定结果"])
         self.tbl.setWordWrap(False)
         _f = self.tbl.font()
-        _f.setPixelSize(13)
+        _f.setPixelSize(16)                       # v125：结果表字放大（笔记本/机台都看清）
         self.tbl.setFont(_f)
-        self.tbl.horizontalHeader().setDefaultSectionSize(96)
-        for _c, _w in enumerate((110, 64, 64, 168, 84, 74)):
+        try:
+            _hf = self.tbl.horizontalHeader().font(); _hf.setPixelSize(15)
+            self.tbl.horizontalHeader().setFont(_hf)
+            _vf = self.tbl.verticalHeader().font(); _vf.setPixelSize(15)
+            self.tbl.verticalHeader().setFont(_vf)
+        except Exception:
+            pass
+        self.tbl.horizontalHeader().setDefaultSectionSize(110)
+        for _c, _w in enumerate((128, 72, 72, 196, 100, 88)):
             self.tbl.setColumnWidth(_c, _w)
-        self.tbl.verticalHeader().setDefaultSectionSize(30)
+        self.tbl.verticalHeader().setDefaultSectionSize(34)
         self.tbl.horizontalHeader().setStretchLastSection(True)
         rl.addWidget(self.tbl)
         rv.addWidget(box_res, 1)
@@ -1897,7 +1916,7 @@ class MainWindow(QMainWindow):
             for c, txt in enumerate((note, obj, base, design, value, verdict)):
                 cell = QTableWidgetItem(txt)
                 if c in (4, 5):
-                    _ff = theme.mono_font(14 if c == 5 else 13)
+                    _ff = theme.mono_font(17 if c == 5 else 16)
                     _ff.setBold(c == 5)
                     cell.setFont(_ff)
                 if c == 5:
@@ -3433,6 +3452,13 @@ class MainWindow(QMainWindow):
         self.cb_pick_dir.blockSignals(False)
         item.params["pick_zone"] = self.cb_pick_dir.currentText()   # 界面=配方，避免显示不一致
         try:
+            if hasattr(self, "sp_pick_offset"):
+                self.sp_pick_offset.blockSignals(True)
+                self.sp_pick_offset.setValue(float(p.get("pick_offset", 0) or 0))
+                self.sp_pick_offset.blockSignals(False)
+        except Exception:
+            pass
+        try:
             self._refresh_box_combos()
             if item.roi is not None and not item.roi.is_line():
                 _n = 0
@@ -3464,6 +3490,19 @@ class MainWindow(QMainWindow):
         try:
             self._load_filter_fields(item)
         except Exception:                                # noqa: BLE001
+            pass
+
+    def _on_pick_offset_changed(self, v: float) -> None:
+        """抓取位置·额外偏移像素：正值沿抓取方向多走几像素(白色底部=往下)。"""
+        if getattr(self, "_building", False) or getattr(self, "_suppress_preview", False):
+            return
+        item = self._current_item()
+        if item is None:
+            return
+        item.params["pick_offset"] = float(v)
+        try:
+            self._schedule_preview()
+        except Exception:
             pass
 
     def _on_pick_dir_changed(self, text: str) -> None:
