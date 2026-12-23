@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v121  (2026-12-23)")
+        self.setWindowTitle("JD.vision   v122  (2026-12-23)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -3660,8 +3660,23 @@ class MainWindow(QMainWindow):
         hi = int(self.sp_det_hi.value())
         if lo > hi:
             lo, hi = hi, lo
-        item.params["threshold_low"] = lo
-        item.params["threshold_high"] = hi
+        # v122 批量阈值：按右侧"起始框~结束框"的范围把上下阈值应用到所有框
+        _targets = []
+        try:
+            _f = self.cb_det_from.currentData()
+            _t = self.cb_det_to.currentData()
+            if _f is not None and _t is not None:
+                _a, _b = int(_f), int(_t)
+                _a, _b = min(_a, _b), max(_a, _b)
+                _bmap = self._box_map(self.recipe.items)
+                _targets = [_bmap[n] for n in range(_a, _b + 1) if n in _bmap]
+        except Exception:                                # noqa: BLE001
+            _targets = []
+        if not _targets:
+            _targets = [item]
+        for _it in _targets:
+            _it.params["threshold_low"] = lo
+            _it.params["threshold_high"] = hi
         self._preview_threshold()                  # 立即刷新一次
         t = getattr(self, "_live_timer", None)
         if t is None:
