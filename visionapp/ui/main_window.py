@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v117  (2026-12-23)")
+        self.setWindowTitle("JD.vision   v118  (2026-12-23)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -2145,13 +2145,13 @@ class MainWindow(QMainWindow):
         outer = QVBoxLayout(dlg)
         form = QFormLayout()
 
-        boxed = [it for it in self.recipe.items if it.roi is not None]
+        boxed = [it for it in self.recipe.items if it.roi is not None and not it.roi.is_line()]
         cb_item = QComboBox()                 # = 起始框（同时代表"当前框"）
-        for no, it in enumerate(boxed, start=1):
-            cb_item.addItem(f"{no}", it.id)
+        for it in boxed:
+            cb_item.addItem(self._box_no(it), it.id)
         cb_to = QComboBox()                   # 结束框
-        for no, it in enumerate(boxed, start=1):
-            cb_to.addItem(f"{no}", it.id)
+        for it in boxed:
+            cb_to.addItem(self._box_no(it), it.id)
         _i0 = 0
         if item is not None:
             _i0 = max(0, cb_item.findData(item.id))
@@ -2247,6 +2247,8 @@ class MainWindow(QMainWindow):
         _range = boxed[_i0:_i1 + 1] if _i0 >= 0 else []
         _rot = int(cb_rot.currentData() or 0)
         for _it in _range:
+            if _it.roi is None or _it.roi.is_line():
+                continue                          # 基准线/直线不参与"抓取范围内缩"
             _it.params["inset_l"] = int(sp_lr.value())
             _it.params["inset_r"] = int(sp_lr.value())
             _it.params["inset_t"] = int(sp_tb.value())

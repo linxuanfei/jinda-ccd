@@ -332,7 +332,7 @@ def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResu
     cols = max(1, int(p.get("grid_cols", 1) or 1))
     rows = max(1, int(p.get("grid_rows", 1) or 1))
     _roi = item.roi
-    if _roi is not None and (cols > 1 or rows > 1 or any(
+    if _roi is not None and not _roi.is_line() and (cols > 1 or rows > 1 or any(
             float(p.get(k, 0) or 0) for k in ("inset_l", "inset_r", "inset_t", "inset_b"))):
         from .core import Rect as _Rect
 
