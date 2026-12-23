@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v113  (2026-12-23)")
+        self.setWindowTitle("JD.vision   v114  (2026-12-23)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -448,6 +448,15 @@ class MainWindow(QMainWindow):
 
         btn_admin.setMenu(menu_admin)
         tb.addWidget(btn_admin)
+        try:
+            tb.addSeparator()
+            tb.addWidget(QLabel(" 查看 "))
+            self.act_fit_all = QAction("自适应窗口", self)
+            self.act_fit_all.setToolTip("所有相机视图复位到铺满窗口（不管之前放大/缩小/拖动过）")
+            self.act_fit_all.triggered.connect(self.fit_all_views)
+            tb.addAction(self.act_fit_all)
+        except Exception:                                    # noqa: BLE001
+            pass
 
         # 第二行：画框 / 跟踪 / 标定（放大字号后第一行放不下，单独一行）
         self.addToolBarBreak()
@@ -1331,6 +1340,20 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("已停止（实时画面仍保留为预览）", 4000)
         QTimer.singleShot(200, self._ensure_preview)
         self.statusBar().showMessage("已停止")
+
+    def fit_all_views(self) -> None:
+        """自适应窗口：把所有相机画面复位到各自窗口内合适显示（铺满、居中）。"""
+        n = 0
+        for tile in getattr(self, "tiles", []) or []:
+            try:
+                tile.view.fit_window()
+                n += 1
+            except Exception:                                # noqa: BLE001
+                pass
+        try:
+            self.statusBar().showMessage(f"已自适应窗口（{n} 个画面已复位）", 4000)
+        except Exception:                                    # noqa: BLE001
+            pass
 
     def _set_edit_locked(self, on: bool) -> None:
         """运行(开始)期间锁住画面上的检测框操作；停止后恢复。"""
