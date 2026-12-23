@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v114  (2026-12-23)")
+        self.setWindowTitle("JD.vision   v115  (2026-12-23)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -450,7 +450,6 @@ class MainWindow(QMainWindow):
         tb.addWidget(btn_admin)
         try:
             tb.addSeparator()
-            tb.addWidget(QLabel(" 查看 "))
             self.act_fit_all = QAction("自适应窗口", self)
             self.act_fit_all.setToolTip("所有相机视图复位到铺满窗口（不管之前放大/缩小/拖动过）")
             self.act_fit_all.triggered.connect(self.fit_all_views)
@@ -2090,15 +2089,22 @@ class MainWindow(QMainWindow):
         outer = QVBoxLayout(dlg)
         form = QFormLayout()
 
-        cb_item = QComboBox()
-        cb_item.addItem("（选择一个检测框）", "")
         boxed = [it for it in self.recipe.items if it.roi is not None]
+        cb_item = QComboBox()                 # = 起始框（同时代表"当前框"）
         for no, it in enumerate(boxed, start=1):
             cb_item.addItem(f"{no}", it.id)
+        cb_to = QComboBox()                   # 结束框
+        for no, it in enumerate(boxed, start=1):
+            cb_to.addItem(f"{no}", it.id)
+        _i0 = 0
         if item is not None:
-            cb_item.setCurrentIndex(max(0, cb_item.findData(item.id)))
-        form.addRow("选择检测框", cb_item)
+            _i0 = max(0, cb_item.findData(item.id))
+        cb_item.setCurrentIndex(_i0)
+        cb_to.setCurrentIndex(_i0)
+        form.addRow("起始框", cb_item)
+        form.addRow("结束框", cb_to)
         lbl_cur = QLabel(f"当前：{_op_label(item) if item else '（未选中）'}")
+        lbl_cur.setToolTip("OK 后把下面的抓取范围·左右/上下各缩 应用到 起始框~结束框 的所有框")
         form.addRow(lbl_cur)
 
         def _pick_item() -> None:
@@ -2177,23 +2183,32 @@ class MainWindow(QMainWindow):
             return
         self._push_undo()
         chosen = next((x for x in self.recipe.items if x.id == cb_item.currentData()), None)
-        if chosen is not None:
-            chosen.params["inset_l"] = int(sp_lr.value())
-            chosen.params["inset_r"] = int(sp_lr.value())
-            chosen.params["inset_t"] = int(sp_tb.value())
-            chosen.params["inset_b"] = int(sp_tb.value())
-            _rot = int(cb_rot.currentData() or 0)
-            if _rot and chosen.roi is not None and not chosen.roi.is_line():
-                _r = chosen.roi
+        _tgt = next((x for x in self.recipe.items if x.id == cb_to.currentData()), None)
+        _i0 = boxed.index(chosen) if chosen in boxed else -1
+        _i1 = boxed.index(_tgt) if _tgt in boxed else _i0
+        if _i0 > _i1 and _i0 >= 0:
+            _i0, _i1 = _i1, _i0
+        _range = boxed[_i0:_i1 + 1] if _i0 >= 0 else []
+        _rot = int(cb_rot.currentData() or 0)
+        for _it in _range:
+            _it.params["inset_l"] = int(sp_lr.value())
+            _it.params["inset_r"] = int(sp_lr.value())
+            _it.params["inset_t"] = int(sp_tb.value())
+            _it.params["inset_b"] = int(sp_tb.value())
+            if _rot and _it.roi is not None and not _it.roi.is_line():
+                _r = _it.roi
                 _cx, _cy = _r.x + _r.w / 2.0, _r.y + _r.h / 2.0
                 _nw, _nh = _r.h, _r.w
-                chosen.roi = Rect(int(round(_cx - _nw / 2.0)), int(round(_cy - _nh / 2.0)), _nw, _nh)
-                chosen.params["cells"] = []
-                chosen.params["_rot_dir"] = "H" if _rot == 1 else "V"
+                _it.roi = Rect(int(round(_cx - _nw / 2.0)), int(round(_cy - _nh / 2.0)), _nw, _nh)
+                _it.params["cells"] = []
+                _it.params["_rot_dir"] = "H" if _rot == 1 else "V"
+        if chosen is not None and _range:
             try:
                 self.list_items.setCurrentRow(self.recipe.items.index(chosen))
             except ValueError:
                 pass
+        if len(_range) > 1:
+            self.statusBar().showMessage(f"已批量应用：{len(_range)} 个框（起始框~结束框）", 5000)
         self._box_dlg_item = chosen
         item = chosen
         loc = dict(self.recipe.locator or {})
