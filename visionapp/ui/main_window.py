@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v123  (2026-12-23)")
+        self.setWindowTitle("JD.vision   v124  (2026-12-23)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1127,6 +1127,8 @@ class MainWindow(QMainWindow):
             try:
                 for _cb in self.findChildren(QComboBox):
                     _cb.installEventFilter(self)             # 鼠标滚轮不许改下拉值
+                for _sp in list(self.findChildren(QSpinBox)) + list(self.findChildren(QDoubleSpinBox)):
+                    _sp.installEventFilter(self)             # 数值框滚轮也不改值，只滚页面
             except Exception:                                # noqa: BLE001
                 pass
         except Exception:                                    # noqa: BLE001
@@ -3288,6 +3290,17 @@ class MainWindow(QMainWindow):
         try:
             if isinstance(obj, QComboBox) and ev.type() == QEvent.Type.Wheel:
                 ev.ignore()
+                return True
+            if isinstance(obj, (QSpinBox, QDoubleSpinBox)) and ev.type() == QEvent.Type.Wheel:
+                # 数值框滚轮不改值（改值会疯狂触发预览/滤波→一卡一卡）；改为滚动右侧页面
+                try:
+                    _sa = getattr(self, "right_scroll", None)
+                    if _sa is not None:
+                        _bar = _sa.verticalScrollBar()
+                        _bar.setValue(_bar.value() - int(ev.angleDelta().y() / 120.0 * 50))
+                except Exception:                        # noqa: BLE001
+                    pass
+                ev.accept()
                 return True
         except Exception:                                    # noqa: BLE001
             pass
