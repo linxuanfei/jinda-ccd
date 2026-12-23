@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v122  (2026-12-23)")
+        self.setWindowTitle("JD.vision   v123  (2026-12-23)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1122,7 +1122,6 @@ class MainWindow(QMainWindow):
             rv.addWidget(self._right_tabs, 1)
             try:
                 self.cb_det_from.currentIndexChanged.connect(self._on_det_box_combo_changed)
-                self.cb_det_to.currentIndexChanged.connect(self._on_det_box_combo_changed)
             except Exception:                                # noqa: BLE001
                 pass
             try:
@@ -3299,6 +3298,11 @@ class MainWindow(QMainWindow):
         if getattr(self, "_building", False):
             return
         try:
+            if self.sender() is getattr(self, "cb_det_to", None):
+                return                      # 改"结束框"只是选范围末端，不切换当前框(否则会被弹回)
+        except Exception:                                    # noqa: BLE001
+            pass
+        try:
             n = self.cb_det_from.currentData()
         except Exception:                                    # noqa: BLE001
             return
@@ -3427,6 +3431,14 @@ class MainWindow(QMainWindow):
                         for _cb in (self.cb_det_from, self.cb_det_to):
                             _i = _cb.findData(_n)
                             if _i >= 0:
+                                if _cb is self.cb_det_to:
+                                    # 结束框：保留用户已选的范围末端(只有 < 起始框 时才跟着设)
+                                    try:
+                                        _ct = int(_cb.currentData() or 0)
+                                    except Exception:            # noqa: BLE001
+                                        _ct = 0
+                                    if _ct >= _n:
+                                        continue
                                 _cb.setCurrentIndex(_i)
                         break
             self._refresh_rule_options()
