@@ -251,7 +251,7 @@ def main() -> int:
         except Exception:                    # noqa: BLE001
             pass
         _tp("shown (UI first)")
-        QTimer.singleShot(50, lambda: _open_cameras_after_show(win, args, app))   # v138: 界面已 processEvents 画过，50ms 后就开连
+        QTimer.singleShot(800, lambda: _open_cameras_after_show(win, args, app))   # v139: 回到800ms(实测50ms时界面来不及画→要等连相机完才见窗口)
         return app.exec()
 
     # ---------------- 单机位模式 ----------------
