@@ -157,31 +157,14 @@ def _after_cameras_opened(win, args, app, errors) -> None:
 
 
 def _open_cameras_after_show(win, args, app) -> None:
-    """v132：把连相机(manager.open_all)放到后台线程 —— 主线程不被卡，界面马上出来。"""
-    import threading
-
-    state = {"done": False, "errors": []}
-
-    def _worker():
-        try:
-            state["errors"] = list(win.manager.open_all())
-        except Exception as exc:                   # noqa: BLE001
-            state["errors"] = [str(exc)]
-        state["done"] = True
-
+    """v133：回退为在主线程连接相机 —— v132 放后台线程后 SDK 崩了
+    (fault.log: Fatal Python error: Aborted in sources_mindvision.grab / _loop)。
+    迈德威视 SDK 不是线程安全的：Init/打开必须在主线程。"""
     try:
-        threading.Thread(target=_worker, name="visionapp-open-cameras", daemon=True).start()
+        errors = list(win.manager.open_all())
     except Exception as exc:                       # noqa: BLE001
-        _after_cameras_opened(win, args, app, [str(exc)])
-        return
-
-    def _poll():
-        if not state["done"]:
-            QTimer.singleShot(80, _poll)
-            return
-        _after_cameras_opened(win, args, app, state["errors"])
-
-    QTimer.singleShot(1200, _poll)
+        errors = [str(exc)]
+    _after_cameras_opened(win, args, app, errors)
 
 
 def main() -> int:
