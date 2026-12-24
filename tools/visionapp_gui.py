@@ -227,8 +227,12 @@ def main() -> int:
         _tp("MainWindow constructed")
         # v131: 先把界面显示出来（1~2 秒），相机连接放到事件循环里做 → 打开不再干等十几秒
         win.show()
+        try:
+            app.processEvents()             # 先把界面画出来（显示窗口），再去干别的
+        except Exception:                    # noqa: BLE001
+            pass
         _tp("shown (UI first)")
-        QTimer.singleShot(50, lambda: _open_cameras_after_show(win, args, app))
+        QTimer.singleShot(1200, lambda: _open_cameras_after_show(win, args, app))
         return app.exec()
 
     # ---------------- 单机位模式 ----------------
