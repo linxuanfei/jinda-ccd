@@ -77,10 +77,8 @@ def _attach_shot(app: QApplication, win: MainWindow, path: str) -> None:
 
 
 def _fit_stations_to_cameras(line, settings):
-    """按实际枚举到的相机数调整机位数。
-
-    现场诉求：接 1 台相机就只显示 1 个画面，接 2 台就显示 2 个。
-    只在产线里所有机位都是迈德威视时才动；枚举失败（没相机/SDK 没装）时保持原样。
+    """枚举迈德威视相机 → 按驱动里改的相机名(1,2,3,4…)排序 → 1台=机位1, 2台=机位2 …
+    识别到 N 台就只留 N 个机位窗口；并把每台相机的 名称/序列号/型号 写进对应机位 source。
     """
     import copy as _copy
 
@@ -97,9 +95,17 @@ def _fit_stations_to_cameras(line, settings):
         devices = MindVisionSource.list_devices()
     except Exception:                                   # noqa: BLE001
         return line
-    n = len(devices)
-    if not n or n == len(stations):
+    if not devices:
         return line
+    import re as _re
+
+    def _key(d):
+        nm = str(d.get("friendly") or "").strip()
+        mm = _re.match(r"\d+", nm)
+        return (int(mm.group(0)) if mm else 9999, nm)
+
+    ds = sorted(devices, key=_key)
+    n = len(ds)
     if n < len(stations):
         line.stations = stations[:n]
     else:
@@ -109,11 +115,23 @@ def _fit_stations_to_cameras(line, settings):
             st.id = i + 1
             st.name = f"机位{i + 1}"
             line.stations.append(st)
+    for i, st in enumerate(line.stations):
+        if i < len(ds):
+            d = ds[i]
+            cfg = dict(getattr(st, "source", {}) or {})
+            cfg.update({"kind": "mindvision",
+                        "name": str(d.get("friendly") or ""),
+                        "serial": str(d.get("serial") or ""),
+                        "model": str(d.get("model") or "")})
+            cfg.setdefault("trigger", "hardware")
+            cfg.setdefault("exposure_ms", 100.0)
+            cfg.setdefault("gain", 0)
+            st.source = cfg
     try:
         line.save(getattr(line, "_path", "") or "")
     except Exception:                                   # noqa: BLE001
         pass
-    print(f"[INFO] 按实际相机数调整为 {n} 个机位")
+    print(f"[INFO] 按实际相机数调整为 {n} 个机位（按相机名排序：{[str(d.get('friendly') or '') for d in ds]}）")
     return line
 
 

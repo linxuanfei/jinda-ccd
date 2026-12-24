@@ -79,6 +79,9 @@ class SourceDialog(QDialog):
         row_mv.addWidget(self.ed_mv_serial, 1)
         row_mv.addWidget(btn_scan)
         form.addRow("相机序列号", row_mv)
+        self.ed_mv_name = QLineEdit(str(cfg.get("name", "")))
+        self.ed_mv_name.setPlaceholderText("驱动里给相机改的名字，例如 1 / 2 / 3 / 4")
+        form.addRow("相机名称（驱动里改的名）", self.ed_mv_name)
         form.addRow("相机型号", self.ed_mv_model)
         form.addRow("扫描结果", self.lst_mv)
         self.sp_mv_exposure = QDoubleSpinBox()
@@ -183,6 +186,7 @@ class SourceDialog(QDialog):
                "index": int(self.sp_index.value()), "url": self.ed_url.text().strip(),
                "serial": self.ed_mv_serial.text().strip(),
                "model": self.ed_mv_model.text().strip(),
+               "name": self.ed_mv_name.text().strip(),
                "exposure_ms": float(self.sp_mv_exposure.value()),
                "gain": float(self.sp_mv_gain.value()),
                "trigger": self.cb_mv_trigger.currentData()}
@@ -219,7 +223,8 @@ def build_source(cfg: dict):
         return open_source("mindvision", index=int(cfg.get("index", 0) or 0),
                            serial=cfg.get("serial", ""), model=cfg.get("model", ""),
                            exposure_ms=cfg.get("exposure_ms"), gain=cfg.get("gain"),
-                           trigger=cfg.get("trigger", "hardware"), sdk_path=cfg.get("sdk_path", ""))
+                           trigger=cfg.get("trigger", "hardware"), sdk_path=cfg.get("sdk_path", ""),
+                           name=str(cfg.get("name", "") or ""))
     raise ValueError(f"未知帧源: {kind}")
 
 

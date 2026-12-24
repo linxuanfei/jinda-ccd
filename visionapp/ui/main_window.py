@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v127  (2026-12-24)")
+        self.setWindowTitle("JD.vision   v128  (2026-12-24)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -438,11 +438,10 @@ class MainWindow(QMainWindow):
         a_out = menu_admin.addAction("输出/报警…", self.open_output_settings)
         menu_admin.addAction("PLC / IO 卡通讯…", self.open_comms_settings)
         menu_admin.addAction("时间设置…", self.open_time_settings)
-        menu_admin.addAction("相机窗口设置…", self.open_window_layout_settings)
         menu_admin.addSeparator()
         a_trk = menu_admin.addAction("跟踪设置…", self.open_track_settings)
         a_gen = menu_admin.addAction("记录 / 通用设置…", self.open_general_settings)
-        a_ov = menu_admin.addAction("画面显示…（字号/位置）", self.open_overlay_settings)
+        a_ov = menu_admin.addAction("结果文字设置…", self.open_overlay_settings)
         a_img = menu_admin.addAction("打开图片…（文件/文件夹）", self.open_image_file)
 
 
@@ -454,6 +453,29 @@ class MainWindow(QMainWindow):
             self.act_fit_all.setToolTip("所有相机视图复位到铺满窗口（不管之前放大/缩小/拖动过）")
             self.act_fit_all.triggered.connect(self.fit_all_views)
             tb.addAction(self.act_fit_all)
+            tb.addSeparator()
+            self.btn_win_layout = QToolButton()
+            self.btn_win_layout.setText(" 窗口 ▾ ")
+            try:
+                self.btn_win_layout.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            except Exception:                                # noqa: BLE001
+                pass
+            self.menu_win_layout = QMenu(self.btn_win_layout)
+            self.act_layout_tile = self.menu_win_layout.addAction("平铺")
+            self.act_layout_tile.setCheckable(True)
+            self.act_layout_overlap = self.menu_win_layout.addAction("重叠")
+            self.act_layout_overlap.setCheckable(True)
+            self.act_layout_tile.triggered.connect(lambda: self._set_window_mode("tile"))
+            self.act_layout_overlap.triggered.connect(lambda: self._set_window_mode("overlap"))
+            self.btn_win_layout.setMenu(self.menu_win_layout)
+            tb.addWidget(self.btn_win_layout)
+            try:
+                _lay0 = dict(self.settings.get("window_layout", {}) or {})
+                _md0 = str(_lay0.get("mode", "tile") or "tile")
+                self.act_layout_tile.setChecked(_md0 != "overlap")
+                self.act_layout_overlap.setChecked(_md0 == "overlap")
+            except Exception:                                # noqa: BLE001
+                pass
         except Exception:                                    # noqa: BLE001
             pass
 
@@ -1088,7 +1110,7 @@ class MainWindow(QMainWindow):
                 for _a in list(self._tb2.actions()):
                     self._tb2.removeAction(_a)
                 _rot = QAction("旋转设置", self)
-                _rot.setToolTip("检测框设置：抓取范围/检测区域/定位模板/画框旋转")
+                _rot.setToolTip("检测框设置：抓取范围/检测区域/定位模板")
                 _rot.triggered.connect(self.open_box_settings)
                 self._tb2.addAction(_rot)
                 self.act_rot_settings = _rot
@@ -1341,6 +1363,52 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"机位打开失败：{e}", 8000)
 
     # ------------------------------------------------------------------ 运行
+    def _auto_assign_cameras(self) -> None:
+        """启动时枚举迈德威视相机：按驱动里改的相机名(1,2,3,4…)排序，自动分配到机位窗口。
+        识别到 N 台 → 只启用前 N 个机位（出 N 个窗口）；没识别到 → 保持原配置不动。"""
+        try:
+            from ..sources_mindvision import list_devices as _lsd
+            devs = _lsd()
+        except Exception:                                    # noqa: BLE001
+            return
+        if not devs:
+            return
+        import re as _re
+
+        def _key(d):
+            nm = str(d.get("friendly") or "").strip()
+            mm = _re.match(r"\d+", nm)
+            return (int(mm.group(0)) if mm else 9999, nm)
+
+        ds = sorted(devs, key=_key)
+        try:
+            _names = [str(d.get("friendly") or "") for d in ds]
+            self._diag(f"自动识别相机 {len(ds)} 台：{_names}")
+        except Exception:                                    # noqa: BLE001
+            pass
+        sts = self.manager.stations
+        for i, st in enumerate(sts):
+            if i < len(ds):
+                d = ds[i]
+                cfg = dict(st.cfg.source or {})
+                cfg.update({"kind": "mindvision",
+                            "name": str(d.get("friendly") or ""),
+                            "serial": str(d.get("serial") or ""),
+                            "model": str(d.get("model") or "")})
+                cfg.setdefault("exposure_ms", 100.0)
+                cfg.setdefault("gain", 0)
+                cfg.setdefault("trigger", "hardware")
+                st.cfg.source = cfg
+                try:
+                    st.cfg.enabled = True
+                except Exception:                            # noqa: BLE001
+                    pass
+            else:
+                try:
+                    st.cfg.enabled = False
+                except Exception:                            # noqa: BLE001
+                    pass
+
     def _update_run_buttons(self) -> None:
         """开始/停止按钮 + 状态灯：一眼看出当前是运行还是停止。"""
         running = bool(getattr(self, "_run_active", False)) and bool(self.manager.running())
@@ -2279,13 +2347,6 @@ class MainWindow(QMainWindow):
         sp_score.setToolTip("匹配阈值：1 = 最容易匹配（灵敏度最高），99 = 最严格")
         form.addRow("匹配阈值（1 最低 ~ 99 最高）", sp_score)
 
-        cb_rot = QComboBox()
-        cb_rot.addItem("不旋转", 0)
-        cb_rot.addItem("水平旋转 90°", 1)
-        cb_rot.addItem("垂直旋转 90°", 2)
-        cb_rot.setToolTip("把选中检测框绕中心旋转 90°（宽高互换）；旋转后会清掉已分的小框")
-        form.addRow("画框旋转（ROI）", cb_rot)
-
         outer.addLayout(form)
         outer.addStretch(1)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
@@ -2303,7 +2364,6 @@ class MainWindow(QMainWindow):
             if _i0 > _i1 and _i0 >= 0:
                 _i0, _i1 = _i1, _i0
             _range = boxed[_i0:_i1 + 1] if _i0 >= 0 else []
-            _rot = int(cb_rot.currentData() or 0)
             for _it in _range:
                 if _it.roi is None or _it.roi.is_line():
                     continue                          # 基准线/直线不参与"抓取范围内缩"
@@ -2311,13 +2371,6 @@ class MainWindow(QMainWindow):
                 _it.params["inset_r"] = int(sp_lr.value())
                 _it.params["inset_t"] = int(sp_tb.value())
                 _it.params["inset_b"] = int(sp_tb.value())
-                if _rot and _it.roi is not None and not _it.roi.is_line():
-                    _r = _it.roi
-                    _cx, _cy = _r.x + _r.w / 2.0, _r.y + _r.h / 2.0
-                    _nw, _nh = _r.h, _r.w
-                    _it.roi = Rect(int(round(_cx - _nw / 2.0)), int(round(_cy - _nh / 2.0)), _nw, _nh)
-                    _it.params["cells"] = []
-                    _it.params["_rot_dir"] = "H" if _rot == 1 else "V"
             if chosen is not None and _range:
                 try:
                     self.list_items.setCurrentRow(self.recipe.items.index(chosen))
@@ -2727,22 +2780,29 @@ class MainWindow(QMainWindow):
         bb.rejected.connect(dlg.reject)
         v.addRow(bb)
 
-        if not dlg.exec():
-            return
-        self._push_undo()
-        item_id = cb.currentData()
-        tr.min_score = float(sp_score.value())
-        tr.search_margin = int(sp_margin.value())
-        if item_id:
-            it = next((x for x in self.recipe.items if x.id == item_id), None)
-            tr.roi = it.roi if it else None
-            tr.enabled = True
-            self.statusBar().showMessage(f"跟踪已启用：用 {_op_label(it)} 做基准（相似度 {tr.min_score:.2f}）", 6000)
-        else:
-            tr.roi = None
-            tr.enabled = False
-            self.statusBar().showMessage("已关闭跟踪", 4000)
-        self._sync_view()
+        def _apply_settings():
+            self._push_undo()
+            item_id = cb.currentData()
+            tr.min_score = float(sp_score.value())
+            tr.search_margin = int(sp_margin.value())
+            if item_id:
+                it = next((x for x in self.recipe.items if x.id == item_id), None)
+                tr.roi = it.roi if it else None
+                tr.enabled = True
+                self.statusBar().showMessage(f"跟踪已启用：用 {_op_label(it)} 做基准（相似度 {tr.min_score:.2f}）", 6000)
+            else:
+                tr.roi = None
+                tr.enabled = False
+                self.statusBar().showMessage("已关闭跟踪", 4000)
+            self._sync_view()
+
+        dlg.accepted.connect(_apply_settings)
+        try:
+            dlg.setWindowModality(Qt.WindowModality.NonModal)
+        except Exception:                                # noqa: BLE001
+            pass
+        self._modeless_dlg = dlg
+        dlg.show()
 
     def _overlay_cfg(self) -> dict:
         cfg = dict(self.settings.get("overlay", {}) or {})
@@ -2761,33 +2821,52 @@ class MainWindow(QMainWindow):
                 pass
 
     def open_overlay_settings(self) -> None:
+        """结果文字设置（原画面显示）：非模态，开着也能点画面。"""
         from .overlay_dialog import OverlayDialog
 
         dlg = OverlayDialog(self._overlay_cfg(), self)
         dlg.bind_apply(lambda c: self._apply_overlay(c))   # 实时预览
-        if dlg.exec():
+
+        def _ok_overlay() -> None:
             cfg = dlg.values()
             self.settings.set("overlay", cfg)
             self.settings.save()
             self._apply_overlay(cfg)
-            self.statusBar().showMessage("画面显示设置已保存", 4000)
-        else:
+            self.statusBar().showMessage("结果文字设置已保存", 4000)
+
+        def _cancel_overlay() -> None:
             self._apply_overlay()                          # 取消 → 还原
+
+        dlg.accepted.connect(_ok_overlay)
+        dlg.rejected.connect(_cancel_overlay)
+        try:
+            dlg.setWindowModality(Qt.WindowModality.NonModal)
+        except Exception:                                    # noqa: BLE001
+            pass
+        self._modeless_dlg = dlg
+        dlg.show()
 
     def open_general_settings(self) -> None:
         """通用设置：图片保存路径 / 保存内容（NG、OK、全部）/ 清空图片。"""
         from .general_settings import GeneralSettingsDialog
 
         dlg = GeneralSettingsDialog(self.settings, self)
-        if not dlg.exec():
-            return
-        res = dlg.result()
-        for k, v in res.items():
-            self.settings.set(k, v)
-        self._check_disk()
-        mode_txt = {"ng": "只存 NG", "ok": "只存 OK", "all": "全部保存"}.get(res["save_mode"], res["save_mode"])
-        self.statusBar().showMessage(
-            f"通用设置已保存：保存内容={mode_txt}，目录={res['results_root']}（下次开始运行生效）", 6000)
+        def _apply_settings():
+            res = dlg.result()
+            for k, v in res.items():
+                self.settings.set(k, v)
+            self._check_disk()
+            mode_txt = {"ng": "只存 NG", "ok": "只存 OK", "all": "全部保存"}.get(res["save_mode"], res["save_mode"])
+            self.statusBar().showMessage(
+                f"通用设置已保存：保存内容={mode_txt}，目录={res['results_root']}（下次开始运行生效）", 6000)
+
+        dlg.accepted.connect(_apply_settings)
+        try:
+            dlg.setWindowModality(Qt.WindowModality.NonModal)
+        except Exception:                                # noqa: BLE001
+            pass
+        self._modeless_dlg = dlg
+        dlg.show()
 
     def open_record_settings(self) -> None:
         cfg = RecorderConfig.from_dict(self.settings.recorder_cfg)
@@ -4651,11 +4730,29 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"相机窗口设置已保存：{vals['count']} 个相机，{'重叠窗口' if vals['mode'] == 'overlap' else '平铺'}", 5000)
 
+    def _set_window_mode(self, mode: str) -> None:
+        """顶部 窗口 ▾ → 平铺 / 重叠（直接生效，不弹窗）。"""
+        try:
+            lay = dict(self.settings.get("window_layout", {}) or {})
+            lay["mode"] = str(mode or "tile")
+            self.settings.set("window_layout", lay)
+        except Exception:                                    # noqa: BLE001
+            pass
+        try:
+            self.act_layout_tile.setChecked(mode != "overlap")
+            self.act_layout_overlap.setChecked(mode == "overlap")
+        except Exception:                                    # noqa: BLE001
+            pass
+        self._apply_window_layout()
+        try:
+            self.statusBar().showMessage("窗口方式：重叠" if mode == "overlap" else "窗口方式：平铺", 4000)
+        except Exception:                                    # noqa: BLE001
+            pass
+
     def _apply_window_layout(self) -> None:
         try:
             lay = dict(self.settings.get("window_layout", {}) or {})
-            count = int(lay.get("count", len(self.tiles)) or len(self.tiles))
-            count = max(1, min(count, 64))
+            count = len(self.tiles)            # 识别到几台相机就显示几个窗口
             mode = str(lay.get("mode", "tile") or "tile")
             for i, tile in enumerate(self.tiles):
                 tile.setVisible(i < count)
@@ -4694,13 +4791,20 @@ class MainWindow(QMainWindow):
         bb.accepted.connect(dlg.accept)
         bb.rejected.connect(dlg.reject)
         form.addRow(bb)
-        if not dlg.exec():
-            return
-        vals = {"in_delay_ms": float(sp_in.value()), "out_delay_ms": float(sp_out.value()),
-                "trigger_ms": float(sp_trig.value())}
-        self.settings.set("timing", vals)
-        self.statusBar().showMessage(
-            f"时间设置已保存：输入延时 {vals['in_delay_ms']:g} ms，输出延时 {vals['out_delay_ms']:g} ms，触发时间 {vals['trigger_ms']:g} ms", 6000)
+        def _apply_settings():
+            vals = {"in_delay_ms": float(sp_in.value()), "out_delay_ms": float(sp_out.value()),
+                    "trigger_ms": float(sp_trig.value())}
+            self.settings.set("timing", vals)
+            self.statusBar().showMessage(
+                f"时间设置已保存：输入延时 {vals['in_delay_ms']:g} ms，输出延时 {vals['out_delay_ms']:g} ms，触发时间 {vals['trigger_ms']:g} ms", 6000)
+
+        dlg.accepted.connect(_apply_settings)
+        try:
+            dlg.setWindowModality(Qt.WindowModality.NonModal)
+        except Exception:                                # noqa: BLE001
+            pass
+        self._modeless_dlg = dlg
+        dlg.show()
 
     def open_comms_settings(self) -> None:
         """PLC / IO 卡通讯设置（Modbus TCP）。"""
@@ -4710,14 +4814,21 @@ class MainWindow(QMainWindow):
         plc = PlcConfig.from_dict(raw.get("plc"))
         io = IoCardConfig.from_dict(raw.get("io"))
         dlg = CommsDialog(plc, io, self)
-        if not dlg.exec():
-            return
-        plc, io = dlg.values()
-        self.settings.set("comms", {"plc": plc.to_dict(), "io": io.to_dict()})
-        self._restart_comms()
-        self.statusBar().showMessage(
-            f"通讯设置已保存：PLC {'开' if plc.enabled else '关'}（{plc.host}:{plc.port}），"
-            f"IO 卡 {'开' if io.enabled else '关'}（{io.host}:{io.port}）", 6000)
+        def _apply_settings():
+            plc, io = dlg.values()
+            self.settings.set("comms", {"plc": plc.to_dict(), "io": io.to_dict()})
+            self._restart_comms()
+            self.statusBar().showMessage(
+                f"通讯设置已保存：PLC {'开' if plc.enabled else '关'}（{plc.host}:{plc.port}），"
+                f"IO 卡 {'开' if io.enabled else '关'}（{io.host}:{io.port}）", 6000)
+
+        dlg.accepted.connect(_apply_settings)
+        try:
+            dlg.setWindowModality(Qt.WindowModality.NonModal)
+        except Exception:                                # noqa: BLE001
+            pass
+        self._modeless_dlg = dlg
+        dlg.show()
 
     def _restart_comms(self) -> None:
         from ..comms import IoCardConfig, PlcConfig
