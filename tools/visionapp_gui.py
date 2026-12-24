@@ -145,6 +145,10 @@ def _after_cameras_opened(win, args, app, errors) -> None:
         win._refresh_item_list()
         win._sync_view()
         win._refresh_calib_label()
+        try:
+            win.statusBar().showMessage("就绪", 10000)       # v137：连上后左下角显示 就绪
+        except Exception:                    # noqa: BLE001
+            pass
         if getattr(args, "run", 0):
             win.start_run()
         if getattr(args, "shot", ""):
@@ -152,6 +156,7 @@ def _after_cameras_opened(win, args, app, errors) -> None:
     except Exception as exc:                       # noqa: BLE001
         try:
             print(f"[WARN] 连接相机失败: {exc}", file=sys.stderr)
+            win.statusBar().showMessage(f"相机连接失败：{exc}", 15000)
         except Exception:
             pass
 
@@ -238,11 +243,15 @@ def main() -> int:
         # v131: 先把界面显示出来（1~2 秒），相机连接放到事件循环里做 → 打开不再干等十几秒
         win.show()
         try:
+            win.statusBar().showMessage("相机连接中…")      # v137：左下角先提示连接中
+        except Exception:                    # noqa: BLE001
+            pass
+        try:
             app.processEvents()             # 先把界面画出来（显示窗口），再去干别的
         except Exception:                    # noqa: BLE001
             pass
         _tp("shown (UI first)")
-        QTimer.singleShot(1200, lambda: _open_cameras_after_show(win, args, app))
+        QTimer.singleShot(800, lambda: _open_cameras_after_show(win, args, app))
         return app.exec()
 
     # ---------------- 单机位模式 ----------------
