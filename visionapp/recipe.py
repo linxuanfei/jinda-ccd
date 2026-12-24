@@ -885,6 +885,13 @@ def _apply_user_rotations(recipe, frame, items):
                 rot += 360.0
             if abs(rot) < 0.005:
                 continue
+            # v130：旋转是"小角度摆正(倾斜纠偏)"，不是 90° 转框。超过最大角度(默认5°) → 不转，避免乱转
+            try:
+                _maxd = float(rule.get("max_deg", 5.0) or 5.0)
+            except Exception:                            # noqa: BLE001
+                _maxd = 5.0
+            if abs(rot) > _maxd:
+                continue
             h, w = frame.bgr.shape[:2]
             M = _cv2.getRotationMatrix2D((w / 2.0, h / 2.0), rot, 1.0)
             newbgr = _cv2.warpAffine(frame.bgr, M, (w, h), flags=_cv2.INTER_LINEAR,

@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v129  (2026-12-24)")
+        self.setWindowTitle("JD.vision   v130  (2026-12-24)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -2366,9 +2366,10 @@ class MainWindow(QMainWindow):
         form.addRow("旋转检测框1", cb_rot_a)
         form.addRow("旋转检测框2", cb_rot_b)
         cb_rot_kind = QComboBox()
-        cb_rot_kind.addItem("水平旋转", "h")
-        cb_rot_kind.addItem("垂直旋转", "v")
-        form.addRow("旋转方式", cb_rot_kind)
+        cb_rot_kind.addItem("水平摆正（把倾斜线转成水平）", "h")
+        cb_rot_kind.addItem("垂直摆正（把倾斜线转成垂直）", "v")
+        cb_rot_kind.setToolTip("小角度倾斜纠偏：按两个辅助框连线角度把画面摆正（≤5°），不是90°旋转框")
+        form.addRow("旋转方式（≤5°倾斜摆正）", cb_rot_kind)
         _rot_row = QHBoxLayout()
         _btn_rot_add = QPushButton("增加")
         _btn_rot_del = QPushButton("减少")
