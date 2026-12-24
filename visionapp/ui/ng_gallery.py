@@ -133,7 +133,9 @@ class NgGalleryDialog(QDialog):
                         continue
                     full = os.path.join(dirpath, f)
                     self._files.append(full)
-                    self.list_files.addItem(QListWidgetItem(os.path.relpath(full, self.root)))
+                    _it = QListWidgetItem(os.path.relpath(full, self.root))
+                    _it.setData(Qt.ItemDataRole.UserRole, full)      # v143: 必须存完整路径，否则点图/载入读不到路径(没反应)
+                    self.list_files.addItem(_it)
             self.lbl_info.setText(f"共 {len(self._files)} 张（{cam}）")
             return
         # 新结构： root/NG|OK/<日期>/<相机>/*.png
@@ -150,7 +152,9 @@ class NgGalleryDialog(QDialog):
                         continue
                     full = os.path.join(cd, f)
                     self._files.append(full)
-                    self.list_files.addItem(QListWidgetItem(os.path.relpath(full, self.root)))
+                    _it = QListWidgetItem(os.path.relpath(full, self.root))
+                    _it.setData(Qt.ItemDataRole.UserRole, full)      # v143: 必须存完整路径，否则点图/载入读不到路径(没反应)
+                    self.list_files.addItem(_it)
         self.lbl_info.setText(f"共 {len(self._files)} 张（{cam}）")
 
     # ------------------------------------------------------------------ 预览
