@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v131  (2026-12-24)")
+        self.setWindowTitle("JD.vision   v132  (2026-12-24)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -2482,6 +2482,20 @@ class MainWindow(QMainWindow):
     def _ordered_with_roi(self) -> list:
         """所有"有框/有线"的检测项，按画的先后顺序（配方里的顺序）。"""
         return [it for it in self.recipe.items if it.roi is not None]
+
+    def _box_map(self, items=None) -> dict:
+        """框号 → 检测项 的映射（矩形框按 recipe 顺序编号 1、2、3…；直线不算）。"""
+        mp = {}
+        n = 0
+        for it in (self.recipe.items if items is None else items):
+            try:
+                if it.roi is None or it.roi.is_line():
+                    continue
+            except Exception:                            # noqa: BLE001
+                continue
+            n += 1
+            mp[n] = it
+        return mp
 
     def _box_no(self, item) -> str:
         """矩形框单独编号 1、2、3…；直线单独编号 L1、L2…（互不占号）。"""

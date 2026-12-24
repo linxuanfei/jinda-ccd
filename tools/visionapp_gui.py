@@ -135,10 +135,9 @@ def _fit_stations_to_cameras(line, settings):
     return line
 
 
-def _open_cameras_after_show(win, args, app) -> None:
-    """窗口已显示后再连相机/裁机位/刷新（v131 启动提速：界面先出来，不用干等相机连接）。"""
+def _after_cameras_opened(win, args, app, errors) -> None:
+    """相机连好后的收尾（主线程）：裁机位 / 刷新画面 / 自动开始等。"""
     try:
-        errors = win.manager.open_all()
         for e in errors:
             print(f"[WARN] {e}", file=sys.stderr)
         win.prune_unopened_stations()          # 没开起来的机位不显示
@@ -155,6 +154,34 @@ def _open_cameras_after_show(win, args, app) -> None:
             print(f"[WARN] 连接相机失败: {exc}", file=sys.stderr)
         except Exception:
             pass
+
+
+def _open_cameras_after_show(win, args, app) -> None:
+    """v132：把连相机(manager.open_all)放到后台线程 —— 主线程不被卡，界面马上出来。"""
+    import threading
+
+    state = {"done": False, "errors": []}
+
+    def _worker():
+        try:
+            state["errors"] = list(win.manager.open_all())
+        except Exception as exc:                   # noqa: BLE001
+            state["errors"] = [str(exc)]
+        state["done"] = True
+
+    try:
+        threading.Thread(target=_worker, name="visionapp-open-cameras", daemon=True).start()
+    except Exception as exc:                       # noqa: BLE001
+        _after_cameras_opened(win, args, app, [str(exc)])
+        return
+
+    def _poll():
+        if not state["done"]:
+            QTimer.singleShot(80, _poll)
+            return
+        _after_cameras_opened(win, args, app, state["errors"])
+
+    QTimer.singleShot(1200, _poll)
 
 
 def main() -> int:
