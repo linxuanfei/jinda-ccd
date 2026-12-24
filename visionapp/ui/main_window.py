@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v126  (2026-12-24)")
+        self.setWindowTitle("JD.vision   v127  (2026-12-24)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -3499,7 +3499,21 @@ class MainWindow(QMainWindow):
         item = self._current_item()
         if item is None:
             return
-        item.params["pick_offset"] = float(v)
+        _targets = []
+        try:
+            _f = self.cb_det_from.currentData()
+            _t = self.cb_det_to.currentData()
+            if _f is not None and _t is not None:
+                _a, _b = int(_f), int(_t)
+                _a, _b = min(_a, _b), max(_a, _b)
+                _bmap = self._box_map(self.recipe.items)
+                _targets = [_bmap[n] for n in range(_a, _b + 1) if n in _bmap]
+        except Exception:                                # noqa: BLE001
+            _targets = []
+        if not _targets:
+            _targets = [item]
+        for _it in _targets:                             # v127：按 起始框~结束框 批量写额外偏移
+            _it.params["pick_offset"] = float(v)
         try:
             self._schedule_preview()
         except Exception:
