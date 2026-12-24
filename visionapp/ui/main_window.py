@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v125  (2026-12-24)")
+        self.setWindowTitle("JD.vision   v126  (2026-12-24)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -794,7 +794,7 @@ class MainWindow(QMainWindow):
             self.cb_pick_dir.addItem(_t)
         dg.addWidget(self.cb_pick_dir, 3, 1, 1, 3)
         try:
-            _por = dg.rowCount()
+            _por = 6          # 固定放最下面：行4=强制水平/垂直/最大区域, 行5=清屏/设定阈值
             dg.addWidget(QLabel("抓取位置·额外偏移(px)"), _por, 0)
             self.sp_pick_offset = QDoubleSpinBox()
             self.sp_pick_offset.setRange(-2000.0, 2000.0)
