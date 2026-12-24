@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v140  (2026-12-24)")
+        self.setWindowTitle("JD.vision   v141  (2026-12-24)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1990,7 +1990,7 @@ class MainWindow(QMainWindow):
     def _update_stats(self, snap) -> None:
         # 长时间取不到图：多半是硬件触发模式没给触发信号（现场最容易误判成"相机坏了"）
         _waiting = int(getattr(snap, "waiting_frames", 0) or 0)
-        if _waiting > 20 and getattr(snap, "running", False):
+        if _waiting > 20 and getattr(snap, "running", False) and not getattr(self, "_image_mode", False):
             _now = time.time()
             if _now - getattr(self, "_wait_hint_ts", 0) > 8:
                 self._wait_hint_ts = _now
@@ -2278,7 +2278,7 @@ class MainWindow(QMainWindow):
             f"已打开图片：{getattr(src, 'path', '')}（{frame.bgr.shape[1]}x{frame.bgr.shape[0]}）", 6000)
 
     def open_ng_gallery(self) -> None:
-        """NG 图库：停机也能看历史 NG 图；选一张可载入重新调试（不动相机连接）。"""
+        """NG 图库：停机也能看历史 NG 图；选一张按"单张图片"载入调试（不动相机连接）。"""
         from .ng_gallery import NgGalleryDialog
 
         root = self.settings.get("results_root", "results")
@@ -2287,24 +2287,11 @@ class MainWindow(QMainWindow):
         dlg = NgGalleryDialog(root, self)
         if not dlg.exec() or not dlg.selected:
             return
-        img_dir = dlg.selected_dir
-        st = self.station
-        from ..sources import open_source
-
-        try:
-            if st.runner.running:
-                st.runner.stop(wait=False)
-            src = open_source("folder", path=img_dir)
-            src.open()
-        except Exception as exc:                            # noqa: BLE001
-            QMessageBox.critical(self, "载入失败", str(exc))
-            return
-        self._img_src = src
-        self._image_mode = True              # 相机源 st.source 保持不动（还连着）
-        self._sync_trigger_combo()
-        QTimer.singleShot(300, self._show_one_frame)
-        self.statusBar().showMessage(
-            f"已载入 NG 图回放：{os.path.basename(img_dir)}（相机保持连接，点相机设置/切触发模式可回实时）", 8000)
+        path = dlg.selected
+        # v141：以前是用"这个文件所在目录"当文件夹源 → 目录里有很多图/子目录时会乱套或读不出；
+        #       现在只把选中的那一张当作单张图片来载入（和 文件→打开图片 同一套逻辑）
+        self._load_image_path(path)
+        self.statusBar().showMessage(f"已载入图片：{os.path.basename(path)}（相机保持连接）", 8000)
 
     def open_box_settings(self) -> None:
         """检测框设置：分割小框 / 抓取范围 / 检测区域 / 定位模板 / 匹配阈值。"""
