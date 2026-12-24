@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v139  (2026-12-24)")
+        self.setWindowTitle("JD.vision   v140  (2026-12-24)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -2156,42 +2156,52 @@ class MainWindow(QMainWindow):
                 src.apply_tune(**kw)
 
         dlg = SourceDialog(old_cfg, self, live_tune=_live)
-        accepted = bool(dlg.exec() and dlg.result_cfg)
-        cfg = dict(dlg.result_cfg) if accepted else old_cfg
-        if accepted:
-            st.cfg.source = dict(cfg)
-            self.settings.set("last_source", cfg)
+        def _on_source_dialog_closed() -> None:
+            accepted = bool(dlg.result_cfg)
+            cfg = dict(dlg.result_cfg) if accepted else old_cfg
+            if accepted:
+                st.cfg.source = dict(cfg)
+                self.settings.set("last_source", cfg)
 
-        if not accepted:
-            # 没改设置：相机一直开着，直接保持（不再重连，避免打断采集）
-            if st.source is not None:
-                self.statusBar().showMessage("相机设置未改动（当前相机保持连接）", 5000)
+            if not accepted:
+                # 没改设置：相机一直开着，直接保持（不再重连，避免打断采集）
+                if st.source is not None:
+                    self.statusBar().showMessage("相机设置未改动（当前相机保持连接）", 5000)
+                    return
+
+            # 改了设置才重新打开
+            was_running = st.runner.running
+            try:
+                if st.runner.running:
+                    st.stop()
+                st.close_source()
+                src = build_source(cfg)
+                src.open()
+            except Exception as exc:                  # noqa: BLE001
+                QMessageBox.critical(self, "连接失败", str(exc))
                 return
+            self._image_mode = False        # 接回真实相机：退出图片模式
+            st.source = src
+            st.runner.set_source(src)
+            self._ensure_preview()
+            try:                                              # 连接成功就写进 line.json：下次打开自动连
+                self.manager.line.save(self.line_path)
+                self.settings.save()
+            except Exception:                                     # noqa: BLE001
+                pass
+            info = src.info
+            note = "" if accepted else "（设置未改动，已重新连接）"
+            self.statusBar().showMessage(
+                f"{st.cfg.display_name()} 已连接 {info.name} {info.width}x{info.height}{note}", 6000)
 
-        # 改了设置才重新打开
-        was_running = st.runner.running
+
+        dlg.accepted.connect(_on_source_dialog_closed)
         try:
-            if st.runner.running:
-                st.stop()
-            st.close_source()
-            src = build_source(cfg)
-            src.open()
-        except Exception as exc:                  # noqa: BLE001
-            QMessageBox.critical(self, "连接失败", str(exc))
-            return
-        self._image_mode = False        # 接回真实相机：退出图片模式
-        st.source = src
-        st.runner.set_source(src)
-        self._ensure_preview()
-        try:                                              # 连接成功就写进 line.json：下次打开自动连
-            self.manager.line.save(self.line_path)
-            self.settings.save()
-        except Exception:                                     # noqa: BLE001
+            dlg.setWindowModality(Qt.WindowModality.NonModal)
+        except Exception:                                # noqa: BLE001
             pass
-        info = src.info
-        note = "" if accepted else "（设置未改动，已重新连接）"
-        self.statusBar().showMessage(
-            f"{st.cfg.display_name()} 已连接 {info.name} {info.width}x{info.height}{note}", 6000)
+        self._modeless_dlg = dlg
+        dlg.show()
 
     def open_image_file(self) -> None:
         """直接打开一张图片或一个图片文件夹来查看/调试。"""
@@ -2921,19 +2931,15 @@ class MainWindow(QMainWindow):
         cb_from.setCurrentIndex(0)
         cb_to.setCurrentIndex(max(0, len(nums) - 1))
         cb_ref1 = QComboBox()
-        cb_ref2 = QComboBox()
         cb_ref1.addItem("（不选）", "")
-        cb_ref2.addItem("（不选）", "")
         for n, it in zip(nums, boxed):
             cb_ref1.addItem(f"{n}", it.id)
-            cb_ref2.addItem(f"{n}", it.id)
         cb_kind = QComboBox()
         cb_kind.addItem("水平跟踪", "h")
         cb_kind.addItem("垂直跟踪", "v")
         form.addRow("起始框（要跟着走的框）", cb_from)
         form.addRow("结束框（要跟着走的框）", cb_to)
-        form.addRow("跟踪对象1", cb_ref1)
-        form.addRow("跟踪对象2", cb_ref2)
+        form.addRow("跟踪对象", cb_ref1)
         form.addRow("跟踪类型", cb_kind)
         v.addLayout(form)
         row_btn = QHBoxLayout()
@@ -2978,9 +2984,9 @@ class MainWindow(QMainWindow):
             if nf > nt:
                 nf, nt = nt, nf
             ids = []
-            for _c in (cb_ref1, cb_ref2):
-                if _c.currentData() and _c.currentData() not in ids:
-                    ids.append(_c.currentData())
+            _c = cb_ref1
+            if _c.currentData() and _c.currentData() not in ids:
+                ids.append(_c.currentData())
             if not ids:
                 from ..qtcompat import QMessageBox
                 QMessageBox.information(dlg, "跟踪设置", "请先选择跟踪对象（找边的那个框）")
@@ -3011,6 +3017,8 @@ class MainWindow(QMainWindow):
 
         def _del():
             r = lst.currentRow()
+            if r < 0 and rules:
+                r = len(rules) - 1          # v140: 没选中条目时删最后一条（原来点了没反应）
             if 0 <= r < len(rules):
                 rules.pop(r)
                 _show()
@@ -3120,10 +3128,19 @@ class MainWindow(QMainWindow):
 
     def open_output_settings(self) -> None:
         dlg = OutputAlarmDialog(self.settings.output_cfg, self.settings.alarm_cfg, self)
-        if dlg.exec():
+
+        def _apply_out() -> None:
             self.settings.set("output", dlg.result_output_cfg())
             self.settings.set("alarm", dlg.result_alarm_cfg())
             self.statusBar().showMessage("输出/报警设置已更新（下次开始运行生效）", 5000)
+
+        dlg.accepted.connect(_apply_out)
+        try:
+            dlg.setWindowModality(Qt.WindowModality.NonModal)
+        except Exception:                                # noqa: BLE001
+            pass
+        self._modeless_dlg = dlg
+        dlg.show()
 
     # ------------------------------------------------------------------ 配方
     def _refresh_recipe_combo(self) -> None:
@@ -4790,13 +4807,23 @@ class MainWindow(QMainWindow):
         self._refresh_calib_label()
 
     def calibrate_by_value(self) -> None:
-        """标定(数值)：直接填 X/Y 比例，或用「真实值 vs 实测值」反算（现场常用）。"""
+        """标定(数值)：直接填 X/Y 比例，或用「真实值 vs 实测值」反算；非模态，开着也能点画面。"""
         dlg = CalibrationDialog(self.recipe.calibration, self)
-        if dlg.exec() and dlg.result_cal is not None:
-            self.recipe.calibration = dlg.result_cal
-            self._store_active_calibration()
-            self._refresh_calib_label()
-            self.statusBar().showMessage(f"标定已更新：{self.recipe.calibration.describe()}", 8000)
+
+        def _apply_cal() -> None:
+            if dlg.result_cal is not None:
+                self.recipe.calibration = dlg.result_cal
+                self._store_active_calibration()
+                self._refresh_calib_label()
+                self.statusBar().showMessage(f"标定已更新：{self.recipe.calibration.describe()}", 8000)
+
+        dlg.accepted.connect(_apply_cal)
+        try:
+            dlg.setWindowModality(Qt.WindowModality.NonModal)
+        except Exception:                                # noqa: BLE001
+            pass
+        self._modeless_dlg = dlg
+        dlg.show()
 
     # ------------------------------------------------------------------ 跟踪框
     # ------------------------------------------------------------------ 批量对齐
