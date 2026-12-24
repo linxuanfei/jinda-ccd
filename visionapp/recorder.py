@@ -88,18 +88,11 @@ class Recorder:
         self.recipe_name = recipe_name or "untitled"
         self.camera_tag = camera_tag or getattr(self, "camera_tag", "") or ""
         self._item_ids = list(item_ids)
-        # 现场要求：保存路径 = 日期 / 时间_相机号
-        #   results\2026-11-17\18-12-30_相机1\NG\xxx.png
-        tag = self.camera_tag or "相机1"
-        day = time.strftime("%Y-%m-%d")
-        stamp = time.strftime("%H-%M-%S")
-        self._dir = os.path.join(self.cfg.root, day, f"{stamp}_{tag}")
-        os.makedirs(self._dir, exist_ok=True)
-        mode = str(getattr(self.cfg, "save_mode", "") or "").lower()
-        if mode in ("ng", "all") or self.cfg.save_ng_images:
-            os.makedirs(os.path.join(self._dir, "NG"), exist_ok=True)
-        if mode in ("ok", "all") or self.cfg.save_ok_images:
-            os.makedirs(os.path.join(self._dir, "OK"), exist_ok=True)
+        # v134：结果根目录 = self.cfg.root；图像按  NG|OK / 日期 / 相机 分
+        #   results\NG\2026-12-24\相机1\18-12-30_frame000123.png
+        #   目录都是"真要存图时才建"（当天没 NG 图就不建 NG/日期/相机 目录）
+        self._dir = self.cfg.root
+        os.makedirs(self.cfg.root, exist_ok=True)
         self._prune_old_dirs()
         self._open_csv_for_today()
 
@@ -115,26 +108,23 @@ class Recorder:
 
         cutoff = _dt.date.today() - _dt.timedelta(days=int(self.cfg.keep_days))
         removed = 0
-        base = self._dir or os.path.join(self.cfg.root, self.recipe_name)
-        if not os.path.isdir(base):
-            return 0
         for kind in ("NG", "OK"):
-            kind_dir = os.path.join(base, kind)
-            if not os.path.isdir(kind_dir):
+            kd = os.path.join(self.cfg.root, kind)
+            if not os.path.isdir(kd):
                 continue
-            for name in os.listdir(kind_dir):
-                p = os.path.join(kind_dir, name)
+            for name in os.listdir(kd):
+                p = os.path.join(kd, name)
                 if not os.path.isdir(p):
                     continue
                 try:
                     d = _dt.datetime.strptime(name, "%Y-%m-%d").date()
                 except ValueError:
-                    continue                    # 不是日期目录，不动
+                    continue
                 if d < cutoff:
                     shutil.rmtree(p, ignore_errors=True)
                     removed += 1
         if removed:
-            self.stats.last_error = f"已清理 {removed} 个过期目录（保留 {self.cfg.keep_days} 天）"
+            self.stats.last_error = f"已清理 {removed} 个过期日期目录（保留 {self.cfg.keep_days} 天）"
         return removed
 
     def _open_csv_for_today(self) -> None:
@@ -145,7 +135,7 @@ class Recorder:
             return
         self._close_csv()
         self._day = day
-        self._csv_path = os.path.join(self._dir, f"{day}.csv")
+        self._csv_path = os.path.join(self.cfg.root, f"{day}.csv")
         new_file = not os.path.exists(self._csv_path)
         self._csv_file = open(self._csv_path, "a", newline="", encoding="utf-8-sig")
         self._writer = csv.writer(self._csv_file)
@@ -198,13 +188,13 @@ class Recorder:
         if want and float(getattr(self.cfg, "min_free_gb", 0) or 0) > 0:
             from .diskguard import free_gb
 
-            if 0 <= free_gb(self._dir) < float(self.cfg.min_free_gb):
+            if 0 <= free_gb(self.cfg.root) < float(self.cfg.min_free_gb):
                 self.stats.last_error = "磁盘剩余空间不足，已跳过存图（仅记录 CSV）"
                 want = False
         if want:
             img = annotated if annotated is not None else frame.bgr
-            sub = os.path.join(self._dir, verdict)      # 日期已在上层目录里
-            os.makedirs(sub, exist_ok=True)
+            sub = os.path.join(self.cfg.root, verdict, day, (self.camera_tag or "相机1"))
+            os.makedirs(sub, exist_ok=True)             # 有图要存才建目录（没 NG 就不建）
             name = f"{time.strftime('%H%M%S', time.localtime(ts))}_frame{result.frame_index:06d}{self.cfg.image_ext}"
             path = os.path.join(sub, name)
             try:

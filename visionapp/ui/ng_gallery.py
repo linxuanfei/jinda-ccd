@@ -101,16 +101,21 @@ class NgGalleryDialog(QDialog):
     def _scan(self) -> None:
         self.cb_cam.blockSignals(True)
         self.cb_cam.clear()
-        cams: list[str] = []
-        if os.path.isdir(self.root):
-            for name in sorted(os.listdir(self.root)):
-                p = os.path.join(self.root, name)
-                if os.path.isdir(p):
-                    cams.append(name)
+        cams = set()
+        for kind in ("NG", "OK"):
+            kd = os.path.join(self.root, kind)
+            if os.path.isdir(kd):
+                for day in os.listdir(kd):
+                    dd = os.path.join(kd, day)
+                    if os.path.isdir(dd):
+                        for c in os.listdir(dd):
+                            if os.path.isdir(os.path.join(dd, c)):
+                                cams.add(c)
+        cams = sorted(cams)
         for c in cams:
             self.cb_cam.addItem(c)
         if not cams:
-            cams = ["（本文件夹）"]          # 没子目录就直接看这个文件夹的图
+            cams = ["（本文件夹）"]
             self.cb_cam.addItem("（还没有 NG 图）")
         self.cb_cam.blockSignals(False)
         self._reload_files()
@@ -119,27 +124,33 @@ class NgGalleryDialog(QDialog):
         self.list_files.clear()
         self._files = []
         cam = self.cb_cam.currentText()
-        cam_dir = self.root if cam.startswith("（") else os.path.join(self.root, cam)
-        if not os.path.isdir(cam_dir):
+        exts = (".png", ".jpg", ".jpeg", ".bmp")
+        if cam.startswith("（"):
+            # 打开任意目录：全列
+            for dirpath, _dirs, files in os.walk(self.root):
+                for f in sorted(files, reverse=True):
+                    if not f.lower().endswith(exts):
+                        continue
+                    full = os.path.join(dirpath, f)
+                    self._files.append(full)
+                    self.list_files.addItem(QListWidgetItem(os.path.relpath(full, self.root)))
+            self.lbl_info.setText(f"共 {len(self._files)} 张（{cam}）")
             return
-        # 有 NG/OK 就只列它们；没有（自己选的任意目录）就全列
-        has_kind = any(d.upper() in ("NG", "OK") for d, _x, _y in [])
-        for dirpath, dirs, files in os.walk(cam_dir):
-            if any(d.upper() in ("NG", "OK") for d in dirs) or os.path.basename(dirpath).upper() in ("NG", "OK"):
-                has_kind = True
-        for dirpath, _dirs, files in os.walk(cam_dir):
-            parts = [p.upper() for p in os.path.relpath(dirpath, cam_dir).split(os.sep)]
-            if has_kind and not ({"NG", "OK"} & set(parts)):
+        # 新结构： root/NG|OK/<日期>/<相机>/*.png
+        for kind in ("NG", "OK"):
+            kd = os.path.join(self.root, kind)
+            if not os.path.isdir(kd):
                 continue
-            for f in sorted(files, reverse=True):
-                if not f.lower().endswith((".png", ".jpg", ".jpeg", ".bmp")):
+            for day in sorted(os.listdir(kd), reverse=True):
+                cd = os.path.join(kd, day, cam)
+                if not os.path.isdir(cd):
                     continue
-                full = os.path.join(dirpath, f)
-                rel = os.path.relpath(full, cam_dir)
-                self._files.append(full)
-                item = QListWidgetItem(rel)
-                item.setData(Qt.ItemDataRole.UserRole, full)
-                self.list_files.addItem(item)
+                for f in sorted(os.listdir(cd), reverse=True):
+                    if not f.lower().endswith(exts):
+                        continue
+                    full = os.path.join(cd, f)
+                    self._files.append(full)
+                    self.list_files.addItem(QListWidgetItem(os.path.relpath(full, self.root)))
         self.lbl_info.setText(f"共 {len(self._files)} 张（{cam}）")
 
     # ------------------------------------------------------------------ 预览

@@ -96,7 +96,7 @@ def main() -> int:
     # 新路径：<root>/<日期>/<时间_相机号>/NG/*.png —— 直接数所有 png
     n_imgs = 0
     for dp, _d, fs in os.walk(OUT):
-        if os.path.basename(dp).upper() == "NG":
+        if "NG" in dp.upper().split(os.sep):
             n_imgs += len([f for f in fs if f.lower().endswith(".png")])
     print(f"[3] NG 场景: total={snap2.total} ng={snap2.ng} 存图={n_imgs} 张")
     if snap2.ng < 5 or n_imgs < 5:
