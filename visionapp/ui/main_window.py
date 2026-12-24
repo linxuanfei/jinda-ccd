@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v134  (2026-12-24)")
+        self.setWindowTitle("JD.vision   v135  (2026-12-24)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -207,6 +207,10 @@ class MainWindow(QMainWindow):
         self._refresh_calib_label()
         self.role = self._initial_role()
         self._apply_role()
+        try:
+            self._apply_help_tooltips()
+        except Exception:                                # noqa: BLE001
+            pass
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
@@ -1477,6 +1481,74 @@ class MainWindow(QMainWindow):
         try:
             self.statusBar().showMessage(f"已自适应窗口（{n} 个画面已复位）", 4000)
         except Exception:                                    # noqa: BLE001
+            pass
+
+    def _apply_help_tooltips(self) -> None:
+        """v135：给按钮/复选框补上通俗说明（鼠标悬停显示），方便新人。"""
+        tips = {
+            "开始": "开始运行：启动采集并检测/计数。运行中检测框锁定不能改，点停止后恢复编辑",
+            "停止": "停止运行：停采集/计数/自动检测（相机仍连接、画面仍预览）；停止后可编辑检测框",
+            "检测一次": "用当前画面做一次检测（相机不拍照、不计数），调参时看效果用",
+            "触发一次": "让当前相机拍一张（触发一次并显示）",
+            "触发所有相机": "所有已连接相机各触发拍一张",
+            "清空计数": "把 OK/NG 数、总数、良率 清零",
+            "自动检测": "勾上=运行中每帧都检测；取消=只显示画面不检测（调机看画面用）",
+            "矩形": "画一个矩形检测框：在画面上按住拖动",
+            "直线": "画一条直线（基准线/边缘线）",
+            "画屏蔽框": "画屏蔽框：框内像素不参与检测",
+            "显示屏蔽效果": "显示/隐藏屏蔽区域效果",
+            "清除屏蔽框": "清空全部屏蔽框",
+            "选择/移动": "选择/移动模式：可以点选、拖动检测框",
+            "全部选中": "选中画面上的所有检测框",
+            "全部删除": "删除所有检测框（可撤销）",
+            "显示编号": "显示/隐藏画面上的框号、编号",
+            "撤销": "撤销上一步操作",
+            "删除框": "删除选中的检测框（或屏蔽框）",
+            "复制框": "复制选中的框（偏移10像素，参数一起复制）",
+            "检测框设置": "打开检测框设置（旋转设置）：抓取范围/检测区域/定位模板/旋转规则",
+            "上对齐": "多选框：顶部对齐", "下对齐": "多选框：底部对齐",
+            "左对齐": "多选框：左边对齐", "右对齐": "多选框：右边对齐",
+            "等大小": "多选框：统一成同样大小", "水平等间距": "多选框：水平方向等间距排列",
+            "垂直等间距": "多选框：垂直方向等间距排列",
+            "画检测区域": "画黄色检测区域：检测框必须在区域内",
+            "画定位框": "画青色定位模板框（用于模板匹配定位）",
+            "截取模板": "把定位框内的图像截取为定位模板",
+            "自适应窗口": "把所有相机画面复位到铺满窗口（复位缩放/拖动）",
+            "设定阈值": "把 下阈值/上阈值 应用到 起始框~结束框 范围内的所有框",
+            "清屏（恢复原阈值）": "清除阈值预览，恢复设定时的原阈值",
+            "清除": "清除选定内容",
+            "平铺": "窗口平铺排开（多相机）", "重叠": "窗口重叠叠在一起（多相机）",
+            "点此选择目录": "选择文件夹",
+            "扫描相机": "重新枚举迈德威视相机",
+            "连接": "按当前设置连接相机",
+            "增加": "把当前填的规则加入列表",
+            "减少": "删除列表里选中的这一条",
+            "清除": "清空列表里的全部规则",
+        }
+        try:
+            from PySide6.QtWidgets import QPushButton as _PB, QToolButton as _TB, QCheckBox as _CB
+        except Exception:                                # noqa: BLE001
+            from PySide2.QtWidgets import QPushButton as _PB, QToolButton as _TB, QCheckBox as _CB
+        for w in self.findChildren(_PB) + self.findChildren(_TB) + self.findChildren(_CB):
+            try:
+                t = str(w.text() or "").strip()
+                if t in tips and (not w.toolTip() or w.toolTip() == t):
+                    w.setToolTip(tips[t])
+            except Exception:                            # noqa: BLE001
+                pass
+        # 抓取过滤参数：通俗说明
+        try:
+            self.sp_flt_min_area.setToolTip("最小面积(像素²)：面积小于它的斑块被过滤掉（去小噪点）")
+            self.sp_flt_max_area.setToolTip("最大面积(像素²)：面积大于它的斑块被过滤掉（去大块干扰）")
+            self.sp_flt_w.setToolTip("最小宽度(像素)：宽小于它的斑块被过滤掉")
+            self.sp_flt_h.setToolTip("最小高度(像素)：高小于它的斑块被过滤掉")
+            self.sp_flt_blur.setToolTip("模糊核(高斯模糊，奇数/0=不模糊)：先平滑去噪点，大了会慢、细节变糊")
+            self.sp_flt_morph.setToolTip("形态学核(开闭运算，0=不启用)：去毛刺/断开粘连，大了可能吞掉小特征")
+            self.sp_det_lo.setToolTip("下阈值：像素亮度≥它才算(白色)，调低=抓更多灰边；太低会连成一片")
+            self.sp_det_hi.setToolTip("上阈值：像素亮度≤它才算；一般 255")
+            self.cb_pick_dir.setToolTip("抓取方向：从斑块的哪条边/位置取抓取点")
+            self.sp_pick_offset.setToolTip("抓取位置·额外偏移(px)：正=沿抓取方向往外挪(白色底部=往下)；可批量")
+        except Exception:                                # noqa: BLE001
             pass
 
     def _set_edit_locked(self, on: bool) -> None:
