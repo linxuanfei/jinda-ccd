@@ -1095,27 +1095,39 @@ class MindVisionSource(FrameSource):
             self._push_unlocked()
 
     def _push_unlocked(self) -> None:
-        # 自动曝光开着的话，手动设曝光是无效的（现场反馈"改了没反应"就是这个）
-        try:
-            self._sdk.set_ae(self._handle, 0)
-        except Exception:                                  # noqa: BLE001
-            pass
+        # v142：连续采集(调机看实况)时**不改相机的曝光/增益/自动曝光** ——
+        # 保持原厂相机驱动(相机设置里的原厂属性页)当前设好的参数不变。
+        # 只有显式调用 apply_tune(exposure_ms=.../gain=...) 才强制写。
+        _cont = (self.trigger == "continuous")
+        _force = bool(getattr(self, "_force_push", False))
+        _write = (not _cont) or _force
+        if _write:
+            # 自动曝光开着的话，手动设曝光是无效的（现场反馈"改了没反应"就是这个）
+            try:
+                self._sdk.set_ae(self._handle, 0)
+            except Exception:                              # noqa: BLE001
+                pass
         mode = {"hardware": EXTERNAL_TRIGGER, "software": SOFT_TRIGGER}.get(self.trigger, CONTINUOUS)
         self._sdk.set_trigger(self._handle, mode)
-        if self.exposure_ms is not None:
-            self._sdk.set_exposure_us(self._handle, self.exposure_ms * 1000.0)
-        if self.gain is not None:
-            self._sdk.set_gain(self._handle, int(round(self.gain)))
+        if _write:
+            if self.exposure_ms is not None:
+                self._sdk.set_exposure_us(self._handle, self.exposure_ms * 1000.0)
+            if self.gain is not None:
+                self._sdk.set_gain(self._handle, int(round(self.gain)))
         if self.fps:
             try:
                 self._sdk.set_frame_rate(self._handle, int(round(self.fps)))
             except MindVisionError:
                 self.fps = None                    # 这份 SDK 没这个导出，忽略
+        self._force_push = False
 
     def apply_tune(self, exposure_ms: float | None = None, gain: float | None = None,
                    fps: float | None = None, trigger: str = "continuous",
                    brightness: float | None = None, contrast: float | None = None) -> None:
         """界面调参用：相机已打开就真正下发，否则只记在对象上。"""
+        # 明确传了曝光/增益 → 才在连续模式也强制写入（对话框手动改曝光）
+        if exposure_ms is not None or gain is not None:
+            self._force_push = True
         if exposure_ms is not None:
             self.exposure_ms = float(exposure_ms)
         if gain is not None:
