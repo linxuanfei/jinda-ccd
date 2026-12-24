@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v135  (2026-12-24)")
+        self.setWindowTitle("JD.vision   v136  (2026-12-24)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -637,8 +637,6 @@ class MainWindow(QMainWindow):
         self.act_auto.setChecked(True)
         self.act_auto.setToolTip(
             "勾上：每帧都检测并计数\n取消：只显示画面不检测（调机看画面用），要看结果点【单帧】")
-        self.act_auto.toggled.connect(self._on_auto_detect_toggled)
-        tb3.addAction(self.act_auto)
         self.lbl_run_state = QLabel("○ 已停止")
         self.lbl_run_state.setStyleSheet("color:#8fa3b8;font-weight:bold;padding:0 8px;")
         tb3.addWidget(self.lbl_run_state)
@@ -1137,15 +1135,20 @@ class MainWindow(QMainWindow):
             self.sp_flt_h = QSpinBox(); self.sp_flt_h.setRange(0, 9999)
             self.sp_flt_blur = QSpinBox(); self.sp_flt_blur.setRange(0, 31)
             self.sp_flt_morph = QSpinBox(); self.sp_flt_morph.setRange(0, 31)
+            self.sp_flt_erode = QSpinBox(); self.sp_flt_erode.setRange(0, 31)
+            self.sp_flt_dilate = QSpinBox(); self.sp_flt_dilate.setRange(0, 31)
             fg.addWidget(QLabel("最小面积"), 0, 0); fg.addWidget(self.sp_flt_min_area, 0, 1)
             fg.addWidget(QLabel("最大面积"), 0, 2); fg.addWidget(self.sp_flt_max_area, 0, 3)
             fg.addWidget(QLabel("最小宽"), 1, 0); fg.addWidget(self.sp_flt_w, 1, 1)
             fg.addWidget(QLabel("最小高"), 1, 2); fg.addWidget(self.sp_flt_h, 1, 3)
             fg.addWidget(QLabel("模糊核"), 2, 0); fg.addWidget(self.sp_flt_blur, 2, 1)
-            fg.addWidget(QLabel("形态学核"), 2, 2); fg.addWidget(self.sp_flt_morph, 2, 3)
+            fg.addWidget(QLabel("形态学核(旧)"), 2, 2); fg.addWidget(self.sp_flt_morph, 2, 3)
+            fg.addWidget(QLabel("腐蚀核"), 3, 0); fg.addWidget(self.sp_flt_erode, 3, 1)
+            fg.addWidget(QLabel("膨胀核"), 3, 2); fg.addWidget(self.sp_flt_dilate, 3, 3)
             for _sp, _key in ((self.sp_flt_min_area, "min_area"), (self.sp_flt_max_area, "max_area"),
                               (self.sp_flt_w, "min_width"), (self.sp_flt_h, "min_height"),
-                              (self.sp_flt_blur, "blur"), (self.sp_flt_morph, "morph_kernel")):
+                              (self.sp_flt_blur, "blur"), (self.sp_flt_morph, "morph_kernel"),
+                              (self.sp_flt_erode, "erode_kernel"), (self.sp_flt_dilate, "dilate_kernel")):
                 _sp.valueChanged.connect(lambda _v, k=_key: self._on_filter_changed(k))
 
             _tab1 = QWidget(); _l1 = QVBoxLayout(_tab1); _l1.setContentsMargins(0, 0, 0, 0)
@@ -1428,7 +1431,7 @@ class MainWindow(QMainWindow):
 
     def start_run(self) -> None:
         for _st in self.manager.stations:
-            _st.runner.set_auto_detect(bool(getattr(self, "act_auto", None) and self.act_auto.isChecked()))
+            _st.runner.set_auto_detect(True)         # v136：自动检测框已删；运行/触发都检测
         if getattr(self, "_run_active", False) and self.manager.running():
             return
         if not any(st.source for st in self.manager.stations if st.cfg.enabled):
@@ -1543,7 +1546,9 @@ class MainWindow(QMainWindow):
             self.sp_flt_w.setToolTip("最小宽度(像素)：宽小于它的斑块被过滤掉")
             self.sp_flt_h.setToolTip("最小高度(像素)：高小于它的斑块被过滤掉")
             self.sp_flt_blur.setToolTip("模糊核(高斯模糊，奇数/0=不模糊)：先平滑去噪点，大了会慢、细节变糊")
-            self.sp_flt_morph.setToolTip("形态学核(开闭运算，0=不启用)：去毛刺/断开粘连，大了可能吞掉小特征")
+            self.sp_flt_morph.setToolTip("旧版形态学核(开+闭, 0=不启用)；新需求请用下面的 腐蚀核/膨胀核")
+            self.sp_flt_erode.setToolTip("腐蚀核(0/1=不启用)：把白色斑块缩小一圈、去毛刺/细碎连接；越大缩得越狠")
+            self.sp_flt_dilate.setToolTip("膨胀核(0/1=不启用)：把白色斑块扩大一圈、填小孔/连断点；越大会粘连")
             self.sp_det_lo.setToolTip("下阈值：像素亮度≥它才算(白色)，调低=抓更多灰边；太低会连成一片")
             self.sp_det_hi.setToolTip("上阈值：像素亮度≤它才算；一般 255")
             self.cb_pick_dir.setToolTip("抓取方向：从斑块的哪条边/位置取抓取点")
@@ -3685,6 +3690,8 @@ class MainWindow(QMainWindow):
                 self.sp_flt_h.setValue(int(float(p.get("min_height", 2) or 0)))
                 self.sp_flt_blur.setValue(int(float(p.get("blur", 0) or 0)))
                 self.sp_flt_morph.setValue(int(float(p.get("morph_kernel", 0) or 0)))
+                self.sp_flt_erode.setValue(int(float(p.get("erode_kernel", 0) or 0)))
+                self.sp_flt_dilate.setValue(int(float(p.get("dilate_kernel", 0) or 0)))
             finally:
                 for sp in sps:
                     sp.blockSignals(False)
@@ -3699,22 +3706,44 @@ class MainWindow(QMainWindow):
             return
         try:
             if key == "min_area":
-                item.params[key] = float(self.sp_flt_min_area.value())
+                val = float(self.sp_flt_min_area.value())
             elif key == "max_area":
-                item.params[key] = float(self.sp_flt_max_area.value())
+                val = float(self.sp_flt_max_area.value())
             elif key == "min_width":
-                item.params[key] = int(self.sp_flt_w.value())
+                val = int(self.sp_flt_w.value())
             elif key == "min_height":
-                item.params[key] = int(self.sp_flt_h.value())
+                val = int(self.sp_flt_h.value())
             elif key == "blur":
-                item.params[key] = int(self.sp_flt_blur.value())
+                val = int(self.sp_flt_blur.value())
             elif key == "morph_kernel":
-                item.params[key] = int(self.sp_flt_morph.value())
-        except Exception:                                    # noqa: BLE001
+                val = int(self.sp_flt_morph.value())
+            elif key == "erode_kernel":
+                val = int(self.sp_flt_erode.value())
+            elif key == "dilate_kernel":
+                val = int(self.sp_flt_dilate.value())
+            else:
+                return
+        except Exception:                                # noqa: BLE001
             return
+        # v136：按 起始框~结束框 批量写（以前只改当前框）
+        _targets = []
+        try:
+            _f = self.cb_det_from.currentData()
+            _t = self.cb_det_to.currentData()
+            if _f is not None and _t is not None:
+                _a, _b = int(_f), int(_t)
+                _a, _b = min(_a, _b), max(_a, _b)
+                _bmap = self._box_map(self.recipe.items)
+                _targets = [_bmap[n] for n in range(_a, _b + 1) if n in _bmap]
+        except Exception:                                # noqa: BLE001
+            _targets = []
+        if not _targets:
+            _targets = [item]
+        for _it in _targets:
+            _it.params[key] = val
         try:
             self._schedule_preview()
-        except Exception:                                    # noqa: BLE001
+        except Exception:                                # noqa: BLE001
             pass
 
     def _fill_detect_settings(self, item) -> None:
@@ -4183,6 +4212,16 @@ class MainWindow(QMainWindow):
                         bw[_ly0:_ly1, _lx0:_lx1] = 0       # 屏蔽框内不参与
                 except Exception:                        # noqa: BLE001
                     pass
+            # v136：预览里也套用 腐蚀/膨胀 核 → 直接看到形态学后的效果
+            try:
+                _ek = int(self.sp_flt_erode.value())
+                _dk = int(self.sp_flt_dilate.value())
+                if _ek > 1:
+                    bw = cv2.erode(bw, np.ones((_ek, _ek), np.uint8))
+                if _dk > 1:
+                    bw = cv2.dilate(bw, np.ones((_dk, _dk), np.uint8))
+            except Exception:                        # noqa: BLE001
+                pass
             mask = bw <= 0           # 红色 = 被阈值排除的像素（要抓的地方保持原样）
             if mask.any():
                 _tinted += int(mask.sum())

@@ -417,9 +417,17 @@ def find_blobs(frame: Frame, item: Item, ctx: dict[str, ItemResult]) -> ItemResu
                 mask[_ly0:_ly1, _lx0:_lx1] = 0
     except Exception:                                # noqa: BLE001
         pass
-    ksize = int(p.get("morph_kernel", 3))
-    if ksize > 0:
-        kernel = np.ones((ksize, ksize), np.uint8)
+    # v136：腐蚀/膨胀分开可调（erode_kernel / dilate_kernel，0/1=不启用）
+    _mk = int(p.get("morph_kernel", 0) or 0)
+    _ek = int(p.get("erode_kernel", 0) or 0)
+    _dk = int(p.get("dilate_kernel", 0) or 0)
+    if _ek > 1 or _dk > 1:
+        if _ek > 1:
+            mask = cv2.erode(mask, np.ones((_ek, _ek), np.uint8))
+        if _dk > 1:
+            mask = cv2.dilate(mask, np.ones((_dk, _dk), np.uint8))
+    elif _mk > 1:
+        kernel = np.ones((_mk, _mk), np.uint8)
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
 
