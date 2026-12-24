@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v128  (2026-12-24)")
+        self.setWindowTitle("JD.vision   v129  (2026-12-24)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -2347,6 +2347,69 @@ class MainWindow(QMainWindow):
         sp_score.setToolTip("匹配阈值：1 = 最容易匹配（灵敏度最高），99 = 最严格")
         form.addRow("匹配阈值（1 最低 ~ 99 最高）", sp_score)
 
+        # ---- v129 旋转设置：旋转范围框 + 两个辅助检测框 + 水平/垂直 + 增加/减少/清除 ----
+        import copy as _copy2
+        rot_rules = _copy2.deepcopy(list(getattr(self.recipe, "rotations", []) or []))
+        form.addRow(QLabel("──── 旋转设置（两个辅助框定角度，把画面摆正）────"))
+        cb_rot_range = QComboBox()
+        cb_rot_a = QComboBox()
+        cb_rot_b = QComboBox()
+        _nums = [int(self._box_no(it)) for it in boxed if str(self._box_no(it)).isdigit()]
+        for n in _nums:
+            cb_rot_range.addItem(str(n), n)
+            cb_rot_a.addItem(str(n), n)
+            cb_rot_b.addItem(str(n), n)
+        if len(_nums) > 1:
+            cb_rot_a.setCurrentIndex(0)
+            cb_rot_b.setCurrentIndex(1)
+        form.addRow("旋转范围框", cb_rot_range)
+        form.addRow("旋转检测框1", cb_rot_a)
+        form.addRow("旋转检测框2", cb_rot_b)
+        cb_rot_kind = QComboBox()
+        cb_rot_kind.addItem("水平旋转", "h")
+        cb_rot_kind.addItem("垂直旋转", "v")
+        form.addRow("旋转方式", cb_rot_kind)
+        _rot_row = QHBoxLayout()
+        _btn_rot_add = QPushButton("增加")
+        _btn_rot_del = QPushButton("减少")
+        _btn_rot_clr = QPushButton("清除")
+        _rot_row.addWidget(_btn_rot_add); _rot_row.addWidget(_btn_rot_del); _rot_row.addWidget(_btn_rot_clr)
+        form.addRow(QLabel("旋转规则"), _rot_row)
+        lst_rot = QListWidget()
+        lst_rot.setMaximumHeight(80)
+        form.addRow(lst_rot)
+
+        def _rot_show() -> None:
+            lst_rot.clear()
+            for _r in rot_rules:
+                _kn = "水平" if str(_r.get("kind") or "h") == "h" else "垂直"
+                lst_rot.addItem(f"范围框{_r.get('range')} 检测框{_r.get('ref1')}+{_r.get('ref2')} ({_kn})")
+
+        def _rot_add() -> None:
+            rg = int(cb_rot_range.currentData() or 0)
+            a1 = int(cb_rot_a.currentData() or 0)
+            b1 = int(cb_rot_b.currentData() or 0)
+            if not a1 or not b1 or a1 == b1:
+                return
+            rot_rules.append({"range": rg, "ref1": a1, "ref2": b1,
+                              "kind": str(cb_rot_kind.currentData() or "h")})
+            _rot_show()
+
+        def _rot_del() -> None:
+            rr = lst_rot.currentRow()
+            if 0 <= rr < len(rot_rules):
+                rot_rules.pop(rr)
+                _rot_show()
+
+        def _rot_clr() -> None:
+            rot_rules.clear()
+            _rot_show()
+
+        _btn_rot_add.clicked.connect(_rot_add)
+        _btn_rot_del.clicked.connect(_rot_del)
+        _btn_rot_clr.clicked.connect(_rot_clr)
+        _rot_show()
+
         outer.addLayout(form)
         outer.addStretch(1)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
@@ -2383,6 +2446,10 @@ class MainWindow(QMainWindow):
             loc = dict(self.recipe.locator or {})
             loc["score"] = int(sp_score.value())
             self.recipe.locator = loc
+            try:
+                self.recipe.rotations = _copy2.deepcopy(rot_rules)
+            except Exception:                                # noqa: BLE001
+                pass
             self._refresh_item_list(select=self._current_index())
             self._sync_view()
             self._schedule_preview()
@@ -2740,66 +2807,142 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"已给第 {a}~{b} 号中的 {changed} 个检测框设阈值 {lo}~{hi}", 6000)
 
     def open_track_settings(self) -> None:
-        """跟踪设置：直接选一个已有检测框当基准（补偿放料偏差），不用再画跟踪框。"""
-        from ..qtcompat import QDialog, QDialogButtonBox, QDoubleSpinBox, QSpinBox
+        """跟踪设置（v129）：模板定位跟随 + 常规跟踪规则（起始~结束框 → 跟踪对象 → 水平/垂直 → 增加）。"""
+        from ..qtcompat import (QDialog, QDialogButtonBox, QComboBox, QHBoxLayout, QLabel,
+                                QListWidget, QPushButton, QVBoxLayout)
+        import copy as _copy
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("跟踪设置（补偿放料偏差）")
-        dlg.resize(520, 260)
-        from ..qtcompat import QFormLayout
+        dlg.setWindowTitle("跟踪设置")
+        dlg.resize(560, 520)
+        v = QVBoxLayout(dlg)
+        v.addWidget(QLabel("① 模板定位：检测框设置里截取过定位模板 → 匹配到的偏移会自动带着检测框整体走动。"))
+        v.addWidget(QLabel("② 常规跟踪：选要平移的检测框范围 + 跟踪对象（找边的框）+ 跟踪类型 → 点【增加】"))
+        form = QFormLayout()
+        boxed = [it for it in self.recipe.items if it.roi is not None and not it.roi.is_line()]
+        nums = [int(self._box_no(it)) for it in boxed if str(self._box_no(it)).isdigit()]
+        cb_from = QComboBox()
+        cb_to = QComboBox()
+        for n in nums:
+            cb_from.addItem(str(n), n)
+            cb_to.addItem(str(n), n)
+        cb_from.setCurrentIndex(0)
+        cb_to.setCurrentIndex(max(0, len(nums) - 1))
+        cb_ref1 = QComboBox()
+        cb_ref2 = QComboBox()
+        cb_ref1.addItem("（不选）", "")
+        cb_ref2.addItem("（不选）", "")
+        for n, it in zip(nums, boxed):
+            cb_ref1.addItem(f"{n}", it.id)
+            cb_ref2.addItem(f"{n}", it.id)
+        cb_kind = QComboBox()
+        cb_kind.addItem("水平跟踪", "h")
+        cb_kind.addItem("垂直跟踪", "v")
+        form.addRow("起始框（要跟着走的框）", cb_from)
+        form.addRow("结束框（要跟着走的框）", cb_to)
+        form.addRow("跟踪对象1", cb_ref1)
+        form.addRow("跟踪对象2", cb_ref2)
+        form.addRow("跟踪类型", cb_kind)
+        v.addLayout(form)
+        row_btn = QHBoxLayout()
+        btn_add = QPushButton("增加")
+        btn_del = QPushButton("减少")
+        btn_clr = QPushButton("清除")
+        row_btn.addWidget(btn_add); row_btn.addWidget(btn_del); row_btn.addWidget(btn_clr)
+        v.addLayout(row_btn)
+        lst = QListWidget()
+        v.addWidget(lst)
+        rules = _copy.deepcopy(list(getattr(self.recipe, "track_rules", []) or []))
+        orig = _copy.deepcopy(rules)
 
-        v = QFormLayout(dlg)
-        cb = QComboBox()
-        cb.addItem("（不跟踪）", "")
-        for i, it in enumerate(self.recipe.items):
-            if it.roi is not None:
-                cb.addItem(f"{i + 1:02d}  {_op_label(it)}", it.id)
-        cur = ""
-        tr = self.recipe.track
-        if tr.roi is not None:
-            for it in self.recipe.items:
-                if it.roi == tr.roi:
-                    cur = it.id
-                    break
-        cb.setCurrentIndex(max(0, cb.findData(cur)))
-        v.addRow("基准检测框", cb)
+        def _show():
+            lst.clear()
+            for r in rules:
+                _ids = [str(x) for x in (r.get("ref_ids") or [])]
+                _names = []
+                for _id in _ids:
+                    _it = next((x for x in self.recipe.items if x.id == _id), None)
+                    _names.append(self._box_no(_it) if _it is not None else _id)
+                _kn = "水平" if str(r.get("kind") or "h") == "h" else "垂直"
+                lst.addItem(f"框{r.get('from_no')}~{r.get('to_no')} ← 跟踪对象{','.join(_names)} ({_kn})")
 
-        sp_score = QDoubleSpinBox()
-        sp_score.setRange(0.05, 0.99)
-        sp_score.setSingleStep(0.05)
-        sp_score.setValue(float(getattr(tr, "min_score", 0.7) or 0.7))
-        v.addRow("最低相似度", sp_score)
+        def _frame_now():
+            from ..core import Frame as _Frame
+            fr = getattr(self, "_last_view_frame", None)
+            if fr is None:
+                fr = getattr(self, "_raw_frame", None)
+            if fr is None:
+                return None
+            try:
+                return _Frame.create(fr)
+            except Exception:                              # noqa: BLE001
+                return None
 
-        sp_margin = QSpinBox()
-        sp_margin.setRange(0, 500)
-        sp_margin.setValue(int(getattr(tr, "search_margin", 60) or 60))
-        v.addRow("搜索范围(像素)", sp_margin)
+        def _add():
+            if not nums:
+                return
+            nf = int(cb_from.currentData() or 0)
+            nt = int(cb_to.currentData() or 0)
+            if nf > nt:
+                nf, nt = nt, nf
+            ids = []
+            for _c in (cb_ref1, cb_ref2):
+                if _c.currentData() and _c.currentData() not in ids:
+                    ids.append(_c.currentData())
+            if not ids:
+                from ..qtcompat import QMessageBox
+                QMessageBox.information(dlg, "跟踪设置", "请先选择跟踪对象（找边的那个框）")
+                return
+            fr = _frame_now()
+            base = []
+            for _id in ids:
+                _it = next((x for x in self.recipe.items if x.id == _id), None)
+                p = None
+                if _it is not None and fr is not None:
+                    try:
+                        from ..ops import REGISTRY as _REG
+                        fn = _REG.get(_it.type)
+                        if fn is not None:
+                            _r = fn(fr, _it, {})
+                            _bs = getattr(_r, "blobs", None) or []
+                            if _bs:
+                                _p = getattr(_bs[0], "pick", None) or (_bs[0].cx, _bs[0].cy)
+                                p = (float(_p[0]), float(_p[1]))
+                    except Exception:                          # noqa: BLE001
+                        p = None
+                if p is None and _it is not None and _it.roi is not None:
+                    p = (float(_it.roi.x + _it.roi.w / 2.0), float(_it.roi.y + _it.roi.h / 2.0))
+                base.append([float(p[0]), float(p[1])] if p else [0.0, 0.0])
+            rules.append({"from_no": nf, "to_no": nt, "ref_ids": ids,
+                          "kind": str(cb_kind.currentData() or "h"), "base": base})
+            _show()
 
+        def _del():
+            r = lst.currentRow()
+            if 0 <= r < len(rules):
+                rules.pop(r)
+                _show()
+
+        def _clear():
+            rules.clear()
+            _show()
+
+        btn_add.clicked.connect(_add)
+        btn_del.clicked.connect(_del)
+        btn_clr.clicked.connect(_clear)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(dlg.accept)
         bb.rejected.connect(dlg.reject)
-        v.addRow(bb)
+        v.addWidget(bb)
+        _show()
 
-        def _apply_settings():
-            self._push_undo()
-            item_id = cb.currentData()
-            tr.min_score = float(sp_score.value())
-            tr.search_margin = int(sp_margin.value())
-            if item_id:
-                it = next((x for x in self.recipe.items if x.id == item_id), None)
-                tr.roi = it.roi if it else None
-                tr.enabled = True
-                self.statusBar().showMessage(f"跟踪已启用：用 {_op_label(it)} 做基准（相似度 {tr.min_score:.2f}）", 6000)
-            else:
-                tr.roi = None
-                tr.enabled = False
-                self.statusBar().showMessage("已关闭跟踪", 4000)
-            self._sync_view()
+        def _apply() -> None:
+            self.recipe.track_rules = _copy.deepcopy(rules)
 
-        dlg.accepted.connect(_apply_settings)
+        dlg.accepted.connect(_apply)
         try:
-            dlg.setWindowModality(Qt.WindowModality.NonModal)
-        except Exception:                                # noqa: BLE001
+            dlg.setWindowModality(Qt.WindowModality.NonModal)   # 非模态：开着也能拖动画面
+        except Exception:                                    # noqa: BLE001
             pass
         self._modeless_dlg = dlg
         dlg.show()

@@ -30,6 +30,8 @@ class Recipe:
     frame_width: int = 0                       # 画框时画面的宽度（分辨率变化时按比例缩放）
     masks: list[list[int]] = field(default_factory=list)   # 屏蔽框 [x,y,w,h]：框内像素不参与检测
     calibrations: dict[str, Any] = field(default_factory=dict)   # 各相机标定 {相机号: 标定字典} —— 相机一/二分开
+    track_rules: list[dict] = field(default_factory=list)      # v129 常规跟踪规则 [{from_no,to_no,ref_ids,kind,base}]
+    rotations: list[dict] = field(default_factory=list)        # v129 旋转设置 [{range,ref1,ref2,kind}]
 
     # ---------------------------------------------------------------- 序列化
     @classmethod
@@ -81,6 +83,8 @@ class Recipe:
             frame_width=int(data.get("frame_width", 0) or 0),
             masks=[list(x) for x in (data.get("masks") or [])],
             calibrations=dict(data.get("calibrations") or {}),
+            track_rules=list(data.get("track_rules") or []),
+            rotations=list(data.get("rotations") or []),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -96,6 +100,8 @@ class Recipe:
             "frame_width": int(self.frame_width or 0),
             "masks": [list(x) for x in (self.masks or [])],
             "calibrations": dict(self.calibrations or {}),
+            "track_rules": list(self.track_rules or []),
+            "rotations": list(self.rotations or []),
             "items": [
                 {
                     "id": it.id,
@@ -549,6 +555,39 @@ class Pipeline:
 
         self.last_items = list(items)      # 本帧实际用的 ROI（含跟踪平移）
         self.last_track = track_info
+        # ---------- v129: 定位模板匹配到的偏移 → 所有检测框一起跟着平移 ----------
+        try:
+            _loc0 = dict(getattr(self.recipe, "locator", {}) or {})
+            if _loc0.get("rect") and _loc0.get("path"):
+                _lr0 = _loc0["rect"]
+                _lr0 = _lr0 if isinstance(_lr0, (list, tuple)) else _lr0.as_tuple()
+                _lx0, _ly0, _lw0, _lh0 = [int(v) for v in _lr0]
+                _lx3, _ly3, _sc3, _ok3, _mg3 = _match_template(frame, _loc0, _lx0, _ly0, _lw0, _lh0)
+                if _ok3:
+                    _dx3, _dy3 = _lx3 - _lx0, _ly3 - _ly0
+                    if abs(_dx3) >= 0.5 or abs(_dy3) >= 0.5:
+                        _new0 = []
+                        for _it0 in items:
+                            _p0 = dict(_it0.params or {})
+                            _cs0 = _p0.get("cells")
+                            if _cs0:
+                                _p0["cells"] = [[c[0] + _dx3, c[1] + _dy3, c[2], c[3]] for c in _cs0]
+                            _new0.append(replace(_it0, roi=shift_rect(_it0.roi, _dx3, _dy3), params=_p0))
+                        items = _new0
+        except Exception:                                # noqa: BLE001
+            pass
+        # ---------- v129: 常规跟踪（跟踪对象偏移 → 范围内检测框平移）----------
+        try:
+            items = _apply_user_tracks(self.recipe, frame, items)
+        except Exception:                                # noqa: BLE001
+            pass
+        # ---------- v129: 旋转设置（两个辅助框定角度 → 画面转正 + 框跟随旋转）----------
+        try:
+            if getattr(self.recipe, "rotations", None):
+                frame, items = _apply_user_rotations(self.recipe, frame, items)
+        except Exception:                                # noqa: BLE001
+            pass
+        self.last_items = list(items)
         t0 = time.perf_counter()
         ctx: dict[str, ItemResult] = {}
         all_ok = True
@@ -735,3 +774,156 @@ def draw_overlays(frame: Frame, result: PipelineResult) -> np.ndarray:
                 (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2, cv2.LINE_AA)
 
     return img
+
+
+# ========================= v129: 常规跟踪 / 旋转设置 helpers =========================
+def _rect_items_of(items):
+    return [it for it in items if it.roi is not None and not it.roi.is_line()]
+
+
+def _quick_pick(frame, it):
+    """用该检测项自己的算子在一帧上快速取抓取点（用于跟踪对象 / 旋转辅助框）。"""
+    try:
+        fn = REGISTRY.get(getattr(it, "type", ""))
+        if fn is None:
+            return None
+        res = fn(frame, it, {})
+        blobs = getattr(res, "blobs", None) or []
+        if not blobs:
+            return None
+        b = blobs[0]
+        p = getattr(b, "pick", None) or (getattr(b, "cx", None), getattr(b, "cy", None))
+        if p is None or p[0] is None or p[1] is None:
+            return None
+        return (float(p[0]), float(p[1]))
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _apply_user_tracks(recipe, frame, items):
+    """常规跟踪：先用跟踪对象框测出偏移(水平看 X / 垂直看 Y)，把 起始框~结束框 内的检测框整体平移。"""
+    rules = getattr(recipe, "track_rules", None) or []
+    if not rules:
+        return items
+    rects = _rect_items_of(items)
+    for rule in rules:
+        try:
+            kind = str(rule.get("kind") or "h")
+            ref_ids = list(rule.get("ref_ids") or [])
+            base = list(rule.get("base") or [])
+            if not ref_ids or not base:
+                continue
+            refs = [it for it in rects if it.id in ref_ids]
+            if not refs:
+                continue
+            deltas = []
+            for k, it in enumerate(refs):
+                if k >= len(base):
+                    break
+                p = _quick_pick(frame, it)
+                if p is None:
+                    continue
+                deltas.append((p[0] - float(base[k][0])) if kind == "h" else (p[1] - float(base[k][1])))
+            if not deltas:
+                continue
+            delta = sum(deltas) / float(len(deltas))
+            if abs(delta) < 0.01:
+                continue
+            fi = int(rule.get("from_no") or 1)
+            ti = int(rule.get("to_no") or fi)
+            if fi > ti:
+                fi, ti = ti, fi
+            new_items = []
+            for n, it in enumerate(items):
+                rect_no = None
+                if it.roi is not None and not it.roi.is_line():
+                    rect_no = sum(1 for x in items[:n + 1] if x.roi is not None and not x.roi.is_line())
+                if rect_no is not None and fi <= rect_no <= ti and it.id not in ref_ids:
+                    dx = delta if kind == "h" else 0.0
+                    dy = delta if kind == "v" else 0.0
+                    p2 = dict(it.params or {})
+                    cs = p2.get("cells")
+                    if cs:
+                        p2["cells"] = [[c[0] + dx, c[1] + dy, c[2], c[3]] for c in cs]
+                    new_items.append(replace(it, roi=shift_rect(it.roi, dx, dy), params=p2))
+                else:
+                    new_items.append(it)
+            items = new_items
+        except Exception:                                # noqa: BLE001
+            continue
+    return items
+
+
+def _apply_user_rotations(recipe, frame, items):
+    """旋转设置：两个辅助检测框的抓取点连线定角度 → 画面转正（水平/垂直），范围内的框一起旋转。"""
+    import math
+    rots = getattr(recipe, "rotations", None) or []
+    if not rots:
+        return frame, items
+    try:
+        import cv2 as _cv2
+    except Exception:                                    # noqa: BLE001
+        return frame, items
+    for rule in rots:
+        try:
+            rects = _rect_items_of(items)
+            r1 = int(rule.get("ref1") or 0)
+            r2 = int(rule.get("ref2") or 0)
+            if not (1 <= r1 <= len(rects) and 1 <= r2 <= len(rects)) or r1 == r2:
+                continue
+            ia, ib = rects[r1 - 1], rects[r2 - 1]
+            pa = _quick_pick(frame, ia)
+            pb = _quick_pick(frame, ib)
+            if pa is None or pb is None:
+                continue
+            theta = math.degrees(math.atan2(pb[1] - pa[1], pb[0] - pa[0]))
+            kind = str(rule.get("kind") or "h")
+            rot = theta if kind == "h" else theta - 90.0
+            while rot > 180.0:
+                rot -= 360.0
+            while rot < -180.0:
+                rot += 360.0
+            if abs(rot) < 0.005:
+                continue
+            h, w = frame.bgr.shape[:2]
+            M = _cv2.getRotationMatrix2D((w / 2.0, h / 2.0), rot, 1.0)
+            newbgr = _cv2.warpAffine(frame.bgr, M, (w, h), flags=_cv2.INTER_LINEAR,
+                                     borderMode=_cv2.BORDER_REPLICATE)
+
+            def _tf(x, y):
+                return (float(M[0, 0] * x + M[0, 1] * y + M[0, 2]),
+                        float(M[1, 0] * x + M[1, 1] * y + M[1, 2]))
+
+            def _rot_roi(roi):
+                if roi is None:
+                    return None
+                if roi.is_line() and roi.line:
+                    x1, y1, x2, y2 = roi.line
+                    a1 = _tf(x1, y1)
+                    b1 = _tf(x2, y2)
+                    return Rect.from_line(a1[0], a1[1], b1[0], b1[1])
+                cs = [_tf(roi.x, roi.y), _tf(roi.x + roi.w, roi.y),
+                      _tf(roi.x + roi.w, roi.y + roi.h), _tf(roi.x, roi.y + roi.h)]
+                xs = [q[0] for q in cs]
+                ys = [q[1] for q in cs]
+                nx, ny = min(xs), min(ys)
+                return Rect(int(round(nx)), int(round(ny)),
+                            max(1, int(round(max(xs) - nx))), max(1, int(round(max(ys) - ny))))
+
+            new_items = []
+            for it in items:
+                p2 = dict(it.params or {})
+                cs = p2.get("cells")
+                if cs:
+                    nc = []
+                    for c in cs:
+                        cr = _rot_roi(Rect(int(c[0]), int(c[1]), int(c[2]), int(c[3])))
+                        nc.append([cr.x, cr.y, cr.w, cr.h])
+                    p2["cells"] = nc
+                new_items.append(replace(it, roi=_rot_roi(it.roi), params=p2))
+            items = new_items
+            newmeta = dict(frame.meta)
+            frame = Frame(newbgr, index=frame.index, ts_ns=frame.ts_ns, meta=newmeta)
+        except Exception:                                # noqa: BLE001
+            continue
+    return frame, items
