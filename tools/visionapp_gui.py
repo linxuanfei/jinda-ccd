@@ -135,8 +135,47 @@ def _fit_stations_to_cameras(line, settings):
     return line
 
 
+def _open_cameras_after_show(win, args, app) -> None:
+    """窗口已显示后再连相机/裁机位/刷新（v131 启动提速：界面先出来，不用干等相机连接）。"""
+    try:
+        errors = win.manager.open_all()
+        for e in errors:
+            print(f"[WARN] {e}", file=sys.stderr)
+        win.prune_unopened_stations()          # 没开起来的机位不显示
+        win._refresh_station_tabs()
+        win._refresh_item_list()
+        win._sync_view()
+        win._refresh_calib_label()
+        if getattr(args, "run", 0):
+            win.start_run()
+        if getattr(args, "shot", ""):
+            _attach_shot(app, win, args.shot)
+    except Exception as exc:                       # noqa: BLE001
+        try:
+            print(f"[WARN] 连接相机失败: {exc}", file=sys.stderr)
+        except Exception:
+            pass
+
+
 def main() -> int:
     _setup_frozen_output()
+    import time as _tm
+    _t0 = _tm.time()
+    _tf = None
+    try:
+        _ldir = os.path.join(BASE, "logs")
+        os.makedirs(_ldir, exist_ok=True)
+        _tf = open(os.path.join(_ldir, "startup_timing.log"), "a", buffering=1, encoding="utf-8")
+        _tf.write("\n=== %s start ===\n" % _tm.strftime("%H:%M:%S"))
+    except Exception:
+        _tf = None
+
+    def _tp(name):
+        try:
+            if _tf is not None:
+                _tf.write("%7.2fs  %s\n" % (_tm.time() - _t0, name))
+        except Exception:
+            pass
     try:
         import faulthandler
         _fault = open(os.path.join(BASE, "logs", "fault.log"), "a", buffering=1)
@@ -162,10 +201,12 @@ def main() -> int:
     max_frames = 0 if args.shot else args.frames
 
     settings = AppSettings.load(os.path.join(BASE, "config", "app_settings.json"))
+    _tp("settings loaded")
     theme.set_scale(settings.ui_scale)          # 界面缩放（现场嫌字小，默认 1.25）
     app = QApplication(sys.argv)
     theme.apply(app)
 
+    _tp("QApplication+theme ready")
     use_line = not args.single and not args.source and not args.recipe
     if use_line:
         line_path = args.line or os.path.join(BASE, "config", "line.json")
@@ -175,21 +216,19 @@ def main() -> int:
             print(f"[ERR] 找不到产线配置: {line_path}", file=sys.stderr)
             return 2
         line = LineConfig.load(line_path)
+        _tp("line loaded")
         line = _fit_stations_to_cameras(line, settings)
+        try:                                        # v131: 把裁剪/命名的机位配置真正持久化
+            line.save(line_path)
+        except Exception:                           # noqa: BLE001
+            pass
+        _tp("_fit_stations_to_cameras done")
         win = MainWindow(line=line, max_frames=max_frames, settings=settings)
-        errors = win.manager.open_all()
-        for e in errors:
-            print(f"[WARN] {e}", file=sys.stderr)
-        win.prune_unopened_stations()          # 没开起来的机位不显示
-        win._refresh_station_tabs()
-        win._refresh_item_list()
-        win._sync_view()
-        win._refresh_calib_label()
+        _tp("MainWindow constructed")
+        # v131: 先把界面显示出来（1~2 秒），相机连接放到事件循环里做 → 打开不再干等十几秒
         win.show()
-        if args.run:
-            win.start_run()
-        if args.shot:
-            _attach_shot(app, win, args.shot)
+        _tp("shown (UI first)")
+        QTimer.singleShot(50, lambda: _open_cameras_after_show(win, args, app))
         return app.exec()
 
     # ---------------- 单机位模式 ----------------
