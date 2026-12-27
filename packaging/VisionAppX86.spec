@@ -21,6 +21,11 @@ import os
 
 PROJECT = os.path.dirname(SPECPATH)     # noqa: F821  (SPECPATH 由 PyInstaller 注入)
 
+
+# v146: Win7 的 UCRT(ucrtbase.dll) 需要这些 downlevel API-set DLL（Win10 才有 System32 里的同名虚拟文件）
+_APISET_DIR = os.path.join(PROJECT, 'packaging', 'win7_apiset')
+_APISET_BIN = [(os.path.join(_APISET_DIR, _f), '.') for _f in sorted(os.listdir(_APISET_DIR))] if os.path.isdir(_APISET_DIR) else []
+
 DATAS = [
     (os.path.join(PROJECT, 'config'), 'config'),
     (os.path.join(PROJECT, 'recipes'), 'recipes'),
@@ -37,7 +42,7 @@ for _rel in ('sdk/mindvision', 'sdk'):
 a = Analysis(
     [os.path.join(PROJECT, 'tools', 'visionapp_gui.py')],
     pathex=[PROJECT],
-    binaries=[],
+    binaries=_APISET_BIN,
     datas=DATAS,
     hiddenimports=[
         'serial',
