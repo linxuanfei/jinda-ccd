@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v144  (2026-12-27)")
+        self.setWindowTitle("JD.vision   v145  (2026-12-27)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1107,22 +1107,26 @@ class MainWindow(QMainWindow):
             ov.addWidget(g_n)
             self.box_ops = ops
 
-            # tb2 第二排：放【旋转设置】（原检测框设置，去掉了行列分割）
+            # v145：【旋转设置】直接放第一排；第二排(空)那一行删掉
             try:
                 for _a in list(self._tb2.actions()):
                     self._tb2.removeAction(_a)
                 _rot = QAction("旋转设置", self)
-                _rot.setToolTip("检测框设置：抓取范围/检测区域/定位模板")
+                _rot.setToolTip("检测框设置：抓取范围/检测区域/定位模板/旋转")
                 _rot.triggered.connect(self.open_box_settings)
-                self._tb2.addAction(_rot)
                 self.act_rot_settings = _rot
-                self._tb2.setVisible(True)
-                self._tb2.setMinimumHeight(6)
                 _tb0 = getattr(self, "_tb", None)
-                if _tb0 is not None:                      # 去重时它们被从 tb 摘掉了 → 加回第一排
-                    for _a in (self.act_calib_value, self.act_calib):
+                if _tb0 is not None:
+                    for _a in (self.act_calib_value, self.act_calib):   # 去重时被摘掉 → 加回第一排
                         if _a not in _tb0.actions():
                             _tb0.addAction(_a)
+                    if _rot not in _tb0.actions():
+                        _tb0.addAction(_rot)
+                try:
+                    self.removeToolBarBreak(self._tb2)            # 去掉第二排的换行
+                    self.removeToolBar(self._tb2)                 # 删掉第二排工具条
+                except Exception:                                # noqa: BLE001
+                    self._tb2.hide()
             except Exception:                                # noqa: BLE001
                 pass
 
