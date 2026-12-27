@@ -146,7 +146,16 @@ def _after_cameras_opened(win, args, app, errors) -> None:
         win._sync_view()
         win._refresh_calib_label()
         try:
-            win.statusBar().showMessage("就绪", 10000)       # v137：连上后左下角显示 就绪
+            _any_src = any(getattr(st, "source", None) is not None for st in win.manager.stations)
+            if errors and not _any_src:
+                _m = str(errors[0])
+                win.statusBar().showMessage("未检测到相机 / 相机连接失败：" + _m, 30000)
+                try:
+                    win._diag("相机连接失败：" + _m)
+                except Exception:
+                    pass
+            else:
+                win.statusBar().showMessage("就绪", 10000)   # v144：连上才显示 就绪；失败显示失败原因
         except Exception:                    # noqa: BLE001
             pass
         if getattr(args, "run", 0):
