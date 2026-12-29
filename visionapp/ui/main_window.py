@@ -196,11 +196,16 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v145  (2026-12-27)")
+        self.setWindowTitle("JD.vision   v148  (2026-12-29)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
         self._build_ui()
+        try:
+            self.setMinimumSize(760, 520)
+            QTimer.singleShot(200, self._apply_adaptive_layout)
+        except Exception:                                # noqa: BLE001
+            pass
         self._refresh_station_tabs()
         self._refresh_item_list()
         self._sync_view()
@@ -688,10 +693,19 @@ class MainWindow(QMainWindow):
         self.editor_panel = right
         right_scroll = QScrollArea()
         right_scroll.setWidgetResizable(True)
-        right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)  # v148: 窄屏时可横向滚动看全
         right_scroll.setWidget(right)
         split.addWidget(right_scroll)
         split.setSizes([1180, 500])
+        try:
+            split.setChildrenCollapsible(False)
+            split.setStretchFactor(0, 1)
+            split.setStretchFactor(1, 0)
+            right_scroll.setMinimumWidth(240)
+            self._split = split
+            self._right_scroll = right_scroll
+        except Exception:                                # noqa: BLE001
+            pass
         self.setCentralWidget(split)
         self.statusBar().showMessage("就绪")
 
@@ -1557,6 +1571,29 @@ class MainWindow(QMainWindow):
             self.sp_det_hi.setToolTip("上阈值：像素亮度≤它才算；一般 255")
             self.cb_pick_dir.setToolTip("抓取方向：从斑块的哪条边/位置取抓取点")
             self.sp_pick_offset.setToolTip("抓取位置·额外偏移(px)：正=沿抓取方向往外挪(白色底部=往下)；可批量")
+        except Exception:                                # noqa: BLE001
+            pass
+
+    def _apply_adaptive_layout(self) -> None:
+        """v148：按窗口宽度自适应分配 左画面 : 右设置面板；小屏右侧可拖动/滚动查看。"""
+        try:
+            split = getattr(self, "_split", None)
+            if split is None:
+                return
+            w = int(self.width() or 0)
+            if w <= 0:
+                return
+            if w < 1100:
+                rw = max(240, int(w * 0.40))
+            elif w < 1500:
+                rw = max(300, int(w * 0.38))
+            else:
+                rw = 700                       # 宽屏时右侧给够 700，不出现横向滚动条
+            rw = min(rw, max(200, w - 200))
+            split.setSizes([max(150, w - rw), rw])
+            rs = getattr(self, "_right_scroll", None)
+            if rs is not None:
+                rs.setMinimumWidth(min(260, rw))
         except Exception:                                # noqa: BLE001
             pass
 
