@@ -29,8 +29,8 @@ _APISET_BIN = [(os.path.join(_APISET_DIR, _f), '.') for _f in sorted(os.listdir(
 DATAS = [
     (os.path.join(PROJECT, 'config'), 'config'),
     (os.path.join(PROJECT, 'recipes'), 'recipes'),
-    (os.path.join(PROJECT, 'samples'), 'samples'),
-    (os.path.join(PROJECT, 'docs'), 'docs'),
+
+
 ]
 # 相机 SDK（现场那份 x86 MVCAMSDK.dll 放这里，一起打进去）
 for _rel in ('sdk/mindvision', 'sdk'):
