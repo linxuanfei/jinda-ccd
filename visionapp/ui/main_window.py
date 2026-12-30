@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v156  (2026-12-30)")
+        self.setWindowTitle("JD.vision   v157  (2026-12-30)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1985,22 +1985,29 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "打不开原厂相机设置", str(exc))
 
     def _on_trigger_changed(self) -> None:
-        """v156：只改当前(高亮)机位 —— 调机时把这一台切「连续采集」去调曝光，调完再切回「硬件触发」。"""
+        """v157：相机模式下拉 = 整线所有相机一起改（跟当前机位无关）。
+        PLC 给一次触发指令 → 每台相机都按硬件触发拍照 → 每台都检测计数。"""
         val = self.cb_trigger.currentData()
-        st = self.station
-        src = st.source
-        cfg = dict(getattr(st.cfg, "source", {}) or {})
-        cfg["trigger"] = val
-        st.cfg.source = cfg
-        self.settings.set("last_source", cfg)
         applied = False
-        if src is not None and hasattr(src, "apply_tune"):
-            try:
-                src.apply_tune(trigger=val)
-                applied = True
-            except Exception as exc:                       # noqa: BLE001
-                self.statusBar().showMessage(f"触发切换失败：{exc}", 6000)
-                return
+        errs = []
+        for st in self.manager.stations:
+            src = st.source
+            cfg = dict(getattr(st.cfg, "source", {}) or {})
+            cfg["trigger"] = val
+            st.cfg.source = cfg
+            if src is not None and hasattr(src, "apply_tune"):
+                try:
+                    src.apply_tune(trigger=val)
+                    applied = True
+                except Exception as exc:                   # noqa: BLE001
+                    errs.append(str(exc))
+        try:
+            self.settings.set("last_source", dict(self.station.cfg.source or {}))
+        except Exception:                                  # noqa: BLE001
+            pass
+        if errs:
+            self.statusBar().showMessage(f"触发切换失败：{errs[0]}", 6000)
+            return
         if getattr(self, "_image_mode", False):
             if self._reopen_camera():
                 self.statusBar().showMessage("已从图片模式切回相机（连续采集）", 6000)
@@ -2011,7 +2018,8 @@ class MainWindow(QMainWindow):
         label = {"continuous": "连续采集", "hardware": "硬件触发", "software": "软触发"}.get(val, val)
         note = "已下发到相机" if applied else "已记录（下次连接生效）"
         try:
-            st.runner.set_auto_detect(val != "continuous")
+            for _st in self.manager.stations:              # v157：所有机位一起（与当前机位无关）
+                _st.runner.set_auto_detect(val != "continuous")
             if getattr(self, "act_auto", None) is not None:
                 self.act_auto.blockSignals(True)
                 self.act_auto.setChecked(val != "continuous")
@@ -2019,8 +2027,7 @@ class MainWindow(QMainWindow):
         except Exception:                                  # noqa: BLE001
             pass
         extra = "（只取图、不检测）" if val == "continuous" else "（每来一张触发图就检测）"
-        self.statusBar().showMessage(
-            f"机位{int(getattr(self, 'active', 0)) + 1} 触发模式 → {label}（{note}，只改这一台）{extra}", 6000)
+        self.statusBar().showMessage(f"全部机位 触发模式 → {label}（{note}）{extra}", 6000)
 
 
     def _on_auto_detect_toggled(self, on: bool) -> None:
