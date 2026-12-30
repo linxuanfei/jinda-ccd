@@ -192,11 +192,21 @@ class MainWindow(QMainWindow):
         self._user_cleared = False             # 用户刚点空白取消选中
 
         self.security = SecurityConfig.from_dict(self.settings.security_cfg)
+        # v160：密码改空 —— 启动即工程师权限，点“登录”一下就能进（不再每次输密码）
+        try:
+            if self.security.require_login or self.security.has_password:
+                self.security.clear_password()
+                try:
+                    self.settings.set("security", self.security.to_dict())
+                except Exception:                          # noqa: BLE001
+                    pass
+        except Exception:                                  # noqa: BLE001
+            pass
         self.role = ROLE_ENGINEER
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v159  (2026-12-30)")
+        self.setWindowTitle("JD.vision   v160  (2026-12-30)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1355,21 +1365,14 @@ class MainWindow(QMainWindow):
         theme.set_state(self.lbl_role, "warn" if eng else "idle")
 
     def open_security(self) -> None:
-        if self.role == ROLE_ENGINEER:
-            dlg = PasswordDialog(self.security, self)
-            dlg.setWindowTitle("权限设置（工程师模式）")
-            if dlg.exec():
-                self.settings.set("security", self.security.to_dict())
-                self.settings.save()
-                self.role = ROLE_ENGINEER if not self.security.require_login else ROLE_ENGINEER
-                self._apply_role()
-                self.statusBar().showMessage("权限设置已保存", 4000)
-            return
-        dlg = LoginDialog(self.security, self)
-        if dlg.exec():
-            self.role = ROLE_ENGINEER
+        """v160：密码已改成空 —— 点一下【登录】直接进工程师权限（不再弹密码框）。"""
+        self.role = ROLE_ENGINEER
+        try:
             self._apply_role()
-            self.statusBar().showMessage("已进入工程师模式", 4000)
+        except Exception:                                  # noqa: BLE001
+            pass
+        self.statusBar().showMessage("已登录：工程师权限（无密码，点一下即可）", 4000)
+
 
     # ------------------------------------------------------------------ 产线配置
     def open_line_config(self) -> None:
