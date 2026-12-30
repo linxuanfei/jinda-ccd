@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v151  (2026-12-30)")
+        self.setWindowTitle("JD.vision   v152  (2026-12-30)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -445,7 +445,7 @@ class MainWindow(QMainWindow):
         menu_admin = QMenu(btn_admin)
         a_cam = menu_admin.addAction("相机…", self.open_source_dialog)
         a_out = menu_admin.addAction("输出/报警…", self.open_output_settings)
-        menu_admin.addAction("PLC / IO 卡通讯…", self.open_comms_settings)
+        menu_admin.addAction("PLC / IO 卡通讯（可选，写结果用）…", self.open_comms_settings)
         menu_admin.addAction("时间设置…", self.open_time_settings)
         menu_admin.addSeparator()
         a_trk = menu_admin.addAction("跟踪设置…", self.open_track_settings)

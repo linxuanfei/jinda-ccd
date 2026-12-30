@@ -427,8 +427,67 @@ def build_qss() -> str:
     return qss
 
 
+def _install_dialog_fit(app) -> None:
+    """v152：所有对话框按屏幕可用区域自适应（小屏/Win7 1024x768 也能看到底部的确定/取消）。"""
+    try:
+        from ..qtcompat import QDialog
+        try:
+            from PySide6.QtCore import QEvent, QObject
+        except ImportError:                            # PySide2 / Qt5
+            from PySide2.QtCore import QEvent, QObject
+
+        class _DialogFit(QObject):
+            def eventFilter(self, obj, ev):            # noqa: N802
+                try:
+                    if isinstance(obj, QDialog) and ev.type() == QEvent.Type.Show:
+                        g = None
+                        try:
+                            scr = obj.screen()
+                            if scr is not None:
+                                g = scr.availableGeometry()
+                        except Exception:                  # noqa: BLE001
+                            g = None
+                        if g is None:
+                            g = app.primaryScreen().availableGeometry()
+                        if g is not None and g.width() > 0:
+                            mw = max(280, int(g.width()) - 24)
+                            mh = max(200, int(g.height()) - 56)
+                            w = min(int(obj.width()), mw)
+                            h = min(int(obj.height()), mh)
+                            if w < obj.width() or h < obj.height():
+                                obj.resize(w, h)
+                            fr = obj.frameGeometry()
+                            if fr.width() > 0:
+                                x = fr.left()
+                                y = fr.top()
+                                if x < g.left():
+                                    x = g.left()
+                                if y < g.top():
+                                    y = g.top()
+                                if x + fr.width() > g.right() + 1:
+                                    x = g.right() + 1 - fr.width()
+                                if y + fr.height() > g.bottom() + 1:
+                                    y = g.bottom() + 1 - fr.height()
+                                if x < g.left():
+                                    x = g.left()
+                                if y < g.top():
+                                    y = g.top()
+                                if x != fr.left() or y != fr.top():
+                                    obj.move(x, y)
+                except Exception:                          # noqa: BLE001
+                    pass
+                return False
+
+        _f = _DialogFit(app)
+        app._dsh_dialog_fit = _f
+        app.installEventFilter(_f)
+    except Exception:                                      # noqa: BLE001
+        pass
+
+
 def apply(app: QApplication) -> None:
     """应用全局主题：Fusion 基样式 + 设计令牌 QSS + 全局字体。"""
     app.setStyle("Fusion")
     app.setStyleSheet(build_qss())
     app.setFont(ui_font(13))
+    _install_dialog_fit(app)

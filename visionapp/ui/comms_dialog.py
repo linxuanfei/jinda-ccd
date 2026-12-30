@@ -4,7 +4,7 @@ from __future__ import annotations
 from ..comms import IoCardConfig, ModbusError, PlcConfig
 from ..qtcompat import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox,
-    QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout,
+    QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
 
@@ -15,7 +15,22 @@ class CommsDialog(QDialog):
         self.resize(560, 720)
         self.plc = plc or PlcConfig()
         self.io = io or IoCardConfig()
-        root = QVBoxLayout(self)
+        # v152：内容放进滚动区（小屏时窗口可以缩小，底部 确定/取消 永远点得到）
+        _outer = QVBoxLayout(self)
+        _outer.setContentsMargins(6, 6, 6, 6)
+        _scroll = QScrollArea()
+        _scroll.setWidgetResizable(True)
+        _scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        _inner = QWidget()
+        root = QVBoxLayout(_inner)
+        _scroll.setWidget(_inner)
+        _outer.addWidget(_scroll, 1)
+        _note = QLabel("★ 只是【硬件触发拍照 + 检测/计数】：这里什么都不用设置！\n"
+                       "   把顶部 相机模式 选「硬件触发」→ 按【开始】即可（PLC 给相机触发信号就会拍、会检、会计数）。\n"
+                       "   下面这些只有需要把 OK/NG 结果写给 PLC 寄存器 / IO 卡输出线圈时才要填。")
+        _note.setWordWrap(True)
+        _note.setStyleSheet("color:#7fd18a;font-weight:bold;")
+        root.addWidget(_note)
 
         # ---------------- PLC 通讯 ----------------
         g1 = QGroupBox("PLC 通讯（Modbus TCP）—— 每次检测完把 OK/NG 写给 PLC")
@@ -135,7 +150,7 @@ class CommsDialog(QDialog):
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
-        root.addWidget(bb)
+        _outer.addWidget(bb)
 
     def _test_plc(self) -> None:
         cfg = self.values()[0]
