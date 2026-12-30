@@ -56,6 +56,19 @@ TIMEOUT = -12
 
 SDK_DIR_ENV = "MINDVISION_SDK"
 _C_LIB_NAMES = ("MVCAMSDK_X64.dll", "MVCAMSDK.dll", "libMVSDK.so")
+
+
+def _arch_lib_names():
+    """v149: 32 位进程只尝试 32 位 SDK；绝不去 LoadLibrary MVCAMSDK_X64.dll
+    (Win7 32 位下尝试加载它会弹“无法定位程序输入点 … MVCAMSDK_X64.dll”的系统错误框)。
+    64 位进程保持原来的顺序。x64 文件可以留在目录里，32 位程序不会再碰它。"""
+    try:
+        if ctypes.sizeof(ctypes.c_void_p) == 4:
+            return tuple(n for n in _C_LIB_NAMES if "X64" not in n.upper())
+    except Exception:                                    # noqa: BLE001
+        pass
+    return _C_LIB_NAMES
+
 _GENICAM_MARKER = "MvCameraControl_class.py"
 
 # MVSDK 常见返回码 → 现场能看懂的说明（raw 报文太抽象）
@@ -151,7 +164,7 @@ def candidate_sdk_dirs() -> list[str]:
 
 
 def _has_c_lib(folder: str) -> str:
-    for name in _C_LIB_NAMES:
+    for name in _arch_lib_names():
         if os.path.isfile(os.path.join(folder, name)):
             return os.path.join(folder, name)
     return ""
@@ -621,7 +634,7 @@ def _load_sdk_uncached(path: str | None = None):
     def _from_dir(folder: str):
         # 目录里可能同时有 x86 和 x64 两份 SDK，按当前进程位数挑能加载的那份
         arch_errors: list[str] = []
-        for name in _C_LIB_NAMES:
+        for name in _arch_lib_names():
             lib_path = os.path.join(folder, name)
             if not os.path.isfile(lib_path):
                 continue
@@ -681,7 +694,7 @@ def _load_sdk_uncached(path: str | None = None):
             return MvsdkModule(mvsdk)
     except ImportError:
         pass
-    for name in _C_LIB_NAMES:
+    for name in _arch_lib_names():
         try:
             return CtypesMindVision(CDLL(name))
         except OSError:
