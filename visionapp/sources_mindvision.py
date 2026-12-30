@@ -1312,6 +1312,12 @@ class MindVisionSource(FrameSource):
             pass
 
     def close(self) -> None:
+        # v153: 关闭前必须先把后台取图线程停掉并等它退出 —— 以前只置 _grabbing=False / 丢掉线程引用，
+        # 线程可能还在 SDK 里 grab；接着 CameraUnInit 释放相机句柄 → 退出时“该内存不能为 written”。
+        try:
+            self._stop_background_grab()
+        except Exception:                                  # noqa: BLE001
+            pass
         self._grabbing = False
         self._grab_thread = None
         if self._handle is not None and self._sdk is not None:

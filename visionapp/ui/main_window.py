@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v152  (2026-12-30)")
+        self.setWindowTitle("JD.vision   v153  (2026-12-30)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -5533,6 +5533,22 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         try:
+            # v153: 退出前先停掉所有定时器 + 通讯线程，别再往已关的界面/相机句柄上访问
+            try:
+                self.timer.stop()
+                self.disk_timer.stop()
+                for _tn in ("_preview_timer", "_still_timer", "_live_timer", "_commit_timer"):
+                    _tt = getattr(self, _tn, None)
+                    if _tt is not None:
+                        _tt.stop()
+            except Exception:                              # noqa: BLE001
+                pass
+            try:
+                _cm = getattr(self, "_comms", None)
+                if _cm is not None:
+                    _cm.stop()
+            except Exception:                              # noqa: BLE001
+                pass
             self._store_active_calibration()
             self.manager.stop_all()
             self.manager.close_all()
