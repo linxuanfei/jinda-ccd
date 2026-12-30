@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v157  (2026-12-30)")
+        self.setWindowTitle("JD.vision   v158  (2026-12-30)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1860,6 +1860,7 @@ class MainWindow(QMainWindow):
                         self._last_comms_key = _ck
                         if self._comms is not None:
                             self._comms.send_result(bool(_res.get("ok")))
+                        self._send_camera_io_result(idx, bool(_res.get("ok")))
                 except Exception:                    # noqa: BLE001
                     pass
             if _res and st.runner.running:
@@ -5182,6 +5183,37 @@ class MainWindow(QMainWindow):
         except Exception:                                # noqa: BLE001
             pass
 
+    def _send_camera_io_result(self, idx: int, ok: bool) -> None:
+        """v158：检测结果 → 相机自带 IO 输出口（OK 线/NG 线）发脉冲。不用 Modbus/通讯设置。"""
+        try:
+            io_cfg = dict(self.settings.get("io_out", {}) or {})
+            if not io_cfg.get("enabled", True):
+                return
+            if not (0 <= int(idx) < len(self.manager.stations)):
+                return
+            src = getattr(self.manager.stations[int(idx)], "source", None)
+            if src is None or not hasattr(src, "pulse_result_io"):
+                return
+            timing = dict(self.settings.get("timing", {}) or {})
+            delay_ms = float(timing.get("out_delay_ms", 20.0) or 20.0)
+            hold_ms = float(io_cfg.get("hold_ms", 100.0) or 100.0)
+            ok_idx = int(io_cfg.get("ok_index", 0))
+            ng_idx = int(io_cfg.get("ng_index", 1))
+            active_high = bool(io_cfg.get("active_high", True))
+            import threading
+
+            def _run():
+                import time as _t
+                _t.sleep(max(0.0, delay_ms) / 1000.0)
+                try:
+                    src.pulse_result_io(ok, ok_idx, ng_idx, active_high, hold_ms)
+                except Exception:                              # noqa: BLE001
+                    pass
+
+            threading.Thread(target=_run, name="cam-io-out", daemon=True).start()
+        except Exception:                                      # noqa: BLE001
+            pass
+
     def open_time_settings(self) -> None:
         """时间设置：输入延时 / 输出延时 / 触发时间（单位 ms，默认 10，下限 0.1）。"""
         from ..qtcompat import (QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel)
@@ -5199,7 +5231,24 @@ class MainWindow(QMainWindow):
         form.addRow("输入延时", sp_in)
         form.addRow("输出延时", sp_out)
         form.addRow("触发时间", sp_trig)
-        tip = QLabel("单位：毫秒(ms)；默认 10；下限 0.1")
+        _io0 = dict(self.settings.get("io_out", {}) or {})
+        ck_io = QCheckBox("启用相机 IO 输出结果（OK/NG 两根线）")
+        ck_io.setChecked(bool(_io0.get("enabled", True)))
+        cb_ok = QComboBox(); cb_ok.addItem("输出口 0", 0); cb_ok.addItem("输出口 1", 1)
+        cb_ng = QComboBox(); cb_ng.addItem("输出口 0", 0); cb_ng.addItem("输出口 1", 1)
+        cb_ok.setCurrentIndex(max(0, cb_ok.findData(int(_io0.get("ok_index", 0)))))
+        cb_ng.setCurrentIndex(max(0, cb_ng.findData(int(_io0.get("ng_index", 1)))))
+        cb_pol = QComboBox(); cb_pol.addItem("高电平有效", True); cb_pol.addItem("低电平有效", False)
+        cb_pol.setCurrentIndex(0 if bool(_io0.get("active_high", True)) else 1)
+        sp_hold = QDoubleSpinBox(); sp_hold.setRange(1.0, 5000.0); sp_hold.setDecimals(0); sp_hold.setSuffix(" ms")
+        sp_hold.setValue(float(_io0.get("hold_ms", 100.0) or 100.0))
+        form.addRow(ck_io)
+        form.addRow("OK 输出口", cb_ok)
+        form.addRow("NG 输出口", cb_ng)
+        form.addRow("有效电平", cb_pol)
+        form.addRow("输出保持(脉宽)", sp_hold)
+        tip = QLabel("单位：毫秒(ms)；默认 10；下限 0.1\n相机 IO 输出：检测完→等'输出延时'→OK/NG 对应线发'输出保持'宽度的脉冲（不需要通讯设置）")
+        tip.setWordWrap(True)
         form.addRow(tip)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(dlg.accept)
@@ -5209,8 +5258,13 @@ class MainWindow(QMainWindow):
             vals = {"in_delay_ms": float(sp_in.value()), "out_delay_ms": float(sp_out.value()),
                     "trigger_ms": float(sp_trig.value())}
             self.settings.set("timing", vals)
+            self.settings.set("io_out", {"enabled": bool(ck_io.isChecked()),
+                                         "ok_index": int(cb_ok.currentData()),
+                                         "ng_index": int(cb_ng.currentData()),
+                                         "active_high": bool(cb_pol.currentData()),
+                                         "hold_ms": float(sp_hold.value())})
             self.statusBar().showMessage(
-                f"时间设置已保存：输入延时 {vals['in_delay_ms']:g} ms，输出延时 {vals['out_delay_ms']:g} ms，触发时间 {vals['trigger_ms']:g} ms", 6000)
+                f"时间设置已保存：输入延时 {vals['in_delay_ms']:g} ms，输出延时 {vals['out_delay_ms']:g} ms，触发时间 {vals['trigger_ms']:g} ms；相机IO输出 {'开' if ck_io.isChecked() else '关'}", 6000)
 
         dlg.accepted.connect(_apply_settings)
         try:

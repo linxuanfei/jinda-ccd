@@ -1230,6 +1230,40 @@ class MindVisionSource(FrameSource):
             pass
         self._pending = None
 
+    def _lib_io(self):
+        try:
+            lib = getattr(self._sdk, "lib", None)
+            if lib is None or self._handle is None:
+                return None
+            return lib
+        except Exception:                                     # noqa: BLE001
+            return None
+
+    def pulse_result_io(self, ok: bool, ok_idx: int = 0, ng_idx: int = 1,
+                        active_high: bool = True, hold_ms: float = 100.0) -> None:
+        """v158：用相机自带的输出 IO 口发 OK/NG 结果（一根 OK 线、一根 NG 线）。
+        SDK: CameraSetOutPutIOMode(idx, 3=通用输出) + CameraSetIOState(idx, 0=高/1=低)。"""
+        lib = self._lib_io()
+        if lib is None:
+            return
+        try:
+            idx = int(ok_idx if ok else ng_idx)
+            hi = 0 if active_high else 1      # CameraSetIOState: 0=高, 1=低
+            lo = 1 - hi
+            with self._sdk_lock:
+                for _i in (int(ok_idx), int(ng_idx)):
+                    try:
+                        lib.CameraSetOutPutIOMode(c_int(self._handle), c_int(int(_i)), c_int(3))
+                    except Exception:                         # noqa: BLE001
+                        pass
+                lib.CameraSetIOState(c_int(self._handle), c_int(idx), c_int(hi))
+            import time as _t
+            _t.sleep(max(0.005, float(hold_ms) / 1000.0))
+            with self._sdk_lock:
+                lib.CameraSetIOState(c_int(self._handle), c_int(idx), c_int(lo))
+        except Exception:                                     # noqa: BLE001
+            pass
+
     def grab_once(self, timeout_ms: int = 1500):
         """强制取一帧（硬件触发没有触发信号时，临时切连续取一张再切回来）。"""
         if self._handle is None or self._sdk is None:
