@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v158  (2026-12-30)")
+        self.setWindowTitle("JD.vision   v159  (2026-12-30)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -5214,6 +5214,31 @@ class MainWindow(QMainWindow):
         except Exception:                                      # noqa: BLE001
             pass
 
+    def _test_camera_io_output(self, ok: bool, ok_idx: int, ng_idx: int,
+                               active_high: bool, hold_ms: float) -> None:
+        """v159：输出对点位测试 —— 用当前(高亮)机位相机按对话框里的口/电平/脉宽发一次 OK 或 NG 脉冲。"""
+        try:
+            st = self.station
+            src = getattr(st, "source", None)
+            if src is None or not hasattr(src, "pulse_result_io"):
+                self.statusBar().showMessage("当前机位没有相机（不支持相机 IO 输出）", 5000)
+                return
+            import threading
+
+            def _run() -> None:
+                try:
+                    src.pulse_result_io(ok, ok_idx, ng_idx, active_high, hold_ms)
+                except Exception:                              # noqa: BLE001
+                    pass
+
+            threading.Thread(target=_run, name="cam-io-test", daemon=True).start()
+            which = "OK" if ok else "NG"
+            port = ok_idx if ok else ng_idx
+            self.statusBar().showMessage(
+                f"已发送 {which} 测试脉冲 → 相机 IO 输出口 {port}（{('高' if active_high else '低')}电平 {hold_ms:g}ms）", 5000)
+        except Exception as exc:                              # noqa: BLE001
+            self.statusBar().showMessage(f"IO 测试失败：{exc}", 6000)
+
     def open_time_settings(self) -> None:
         """时间设置：输入延时 / 输出延时 / 触发时间（单位 ms，默认 10，下限 0.1）。"""
         from ..qtcompat import (QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel)
@@ -5247,7 +5272,23 @@ class MainWindow(QMainWindow):
         form.addRow("NG 输出口", cb_ng)
         form.addRow("有效电平", cb_pol)
         form.addRow("输出保持(脉宽)", sp_hold)
-        tip = QLabel("单位：毫秒(ms)；默认 10；下限 0.1\n相机 IO 输出：检测完→等'输出延时'→OK/NG 对应线发'输出保持'宽度的脉冲（不需要通讯设置）")
+        btn_tok = QPushButton("测试 OK 输出")
+        btn_tng = QPushButton("测试 NG 输出")
+        _io_row = QHBoxLayout()
+        _io_row.addWidget(btn_tok)
+        _io_row.addWidget(btn_tng)
+        form.addRow("输出对点位测试", _io_row)
+
+        def _test_io(_ok: bool) -> None:
+            try:
+                self._test_camera_io_output(_ok, int(cb_ok.currentData()), int(cb_ng.currentData()),
+                                            bool(cb_pol.currentData()), float(sp_hold.value()))
+            except Exception as exc:                       # noqa: BLE001
+                self.statusBar().showMessage(f"IO 测试失败：{exc}", 6000)
+
+        btn_tok.clicked.connect(lambda: _test_io(True))
+        btn_tng.clicked.connect(lambda: _test_io(False))
+        tip = QLabel("单位：毫秒(ms)；默认 10；下限 0.1\n相机 IO 输出：检测完→等'输出延时'→OK/NG 对应线发'输出保持'宽度的脉冲（不需要通讯设置）\n点位测试：点上面两个按钮，当前(高亮)机位相机的 OK/NG 输出线会按你选的口/有效电平/脉宽发一次脉冲 → 看 PLC 上对应点位亮不亮")
         tip.setWordWrap(True)
         form.addRow(tip)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
