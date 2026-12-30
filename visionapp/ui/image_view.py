@@ -1363,13 +1363,10 @@ class ImageView(QGraphicsView):
         return QPointF(anchor.x() + length * math.cos(rad), anchor.y() + length * math.sin(rad))
 
     def mouseDoubleClickEvent(self, event) -> None:      # noqa: N802
-        """双击画面 = 恢复"铺满窗口" + 放大/还原该机位（v150）。"""
+        """双击画面 = 恢复"铺满窗口"（v154：恢复原来的还原行为，不再切换机位放大）。
+        机位放大/还原请用 窗口▾→放大/还原当前机位 或 F10。"""
         self.fit_window()
         self.viewClicked.emit()
-        try:
-            self.viewDoubleClicked.emit()
-        except Exception:                                # noqa: BLE001
-            pass
         event.accept()
 
     def mouseReleaseEvent(self, event) -> None:    # noqa: N802

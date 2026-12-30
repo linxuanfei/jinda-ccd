@@ -1242,9 +1242,16 @@ class MindVisionSource(FrameSource):
         self._sdk_lock.acquire()                        # 切模式+抓图全程持锁
         img = None
         try:
+            import time as _time
             if mode != 0:
                 self._sdk.set_trigger(self._handle, 0)      # 临时连续，保证能出图
+                _time.sleep(0.15)                           # v154：等相机真正切到连续模式再取图
             img = self._sdk_grab(int(timeout_ms))
+            _try = 0
+            while img is None and _try < 3:                 # v154：超时再重试几次（切换模式后偶尔第一张慢）
+                _try += 1
+                _time.sleep(0.12)
+                img = self._sdk_grab(max(600, int(timeout_ms)))
             if img is not None:
                 self._pending = img
         finally:
