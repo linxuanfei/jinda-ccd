@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v155  (2026-12-30)")
+        self.setWindowTitle("JD.vision   v156  (2026-12-30)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -420,11 +420,10 @@ class MainWindow(QMainWindow):
         tb.addSeparator()
 
         # 配置组
-        tb.addWidget(QLabel(" 当前机位 "))
-        self.cb_station = QComboBox()
-        self.cb_station.setMinimumWidth(110)
+        # v156：不用「当前机位」下拉了 —— 直接点哪个机位窗口(高亮)就是在操作那台
+        self.cb_station = QComboBox(self)
+        self.cb_station.setVisible(False)
         self.cb_station.currentIndexChanged.connect(self._on_station_changed)
-        tb.addWidget(self.cb_station)
 
         # 管理组收进下拉菜单：字放大后工具条要省地方（配方管理/相机/记录/输出/产线/权限）
         btn_admin = QToolButton()
@@ -1268,6 +1267,10 @@ class MainWindow(QMainWindow):
                 tile.doubleClicked.connect(self._toggle_big_tile)
             except Exception:                            # noqa: BLE001
                 pass
+            try:
+                tile.clicked.connect(self._on_tile_clicked)   # v156：点哪个窗口 → 哪个高亮并成为当前机位
+            except Exception:                            # noqa: BLE001
+                pass
             self.grid.addWidget(tile, idx // cols, idx % cols)
             self.tiles.append(tile)
         self._apply_overlay()
@@ -1982,30 +1985,23 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "打不开原厂相机设置", str(exc))
 
     def _on_trigger_changed(self) -> None:
-        """v155：切换触发模式 = 整线所有机位一起改（一个下拉控制全部相机，不再只改当前机位）。"""
+        """v156：只改当前(高亮)机位 —— 调机时把这一台切「连续采集」去调曝光，调完再切回「硬件触发」。"""
         val = self.cb_trigger.currentData()
+        st = self.station
+        src = st.source
+        cfg = dict(getattr(st.cfg, "source", {}) or {})
+        cfg["trigger"] = val
+        st.cfg.source = cfg
+        self.settings.set("last_source", cfg)
         applied = False
-        errs = []
-        for st in self.manager.stations:
-            src = st.source
-            cfg = dict(getattr(st.cfg, "source", {}) or {})
-            cfg["trigger"] = val
-            st.cfg.source = cfg
-            if src is not None and hasattr(src, "apply_tune"):
-                try:
-                    src.apply_tune(trigger=val)
-                    applied = True
-                except Exception as exc:                   # noqa: BLE001
-                    errs.append(str(exc))
-        try:
-            self.settings.set("last_source", dict(self.station.cfg.source or {}))
-        except Exception:                                  # noqa: BLE001
-            pass
-        if errs:
-            self.statusBar().showMessage(f"触发切换失败：{errs[0]}", 6000)
-            return
+        if src is not None and hasattr(src, "apply_tune"):
+            try:
+                src.apply_tune(trigger=val)
+                applied = True
+            except Exception as exc:                       # noqa: BLE001
+                self.statusBar().showMessage(f"触发切换失败：{exc}", 6000)
+                return
         if getattr(self, "_image_mode", False):
-            # 当前是图片模式：切触发等于要回到相机
             if self._reopen_camera():
                 self.statusBar().showMessage("已从图片模式切回相机（连续采集）", 6000)
                 return
@@ -2014,10 +2010,8 @@ class MainWindow(QMainWindow):
                     "切回相机失败（相机没连上？），当前仍在图片模式；修好相机后点【管理▾→相机…】连接", 10000)
         label = {"continuous": "连续采集", "hardware": "硬件触发", "software": "软触发"}.get(val, val)
         note = "已下发到相机" if applied else "已记录（下次连接生效）"
-        # 现场规则：连续模式只用来调机/取原图，不触发检测；硬件触发才拍照检测
         try:
-            for _st in self.manager.stations:              # v155：全部机位都一样
-                _st.runner.set_auto_detect(val != "continuous")
+            st.runner.set_auto_detect(val != "continuous")
             if getattr(self, "act_auto", None) is not None:
                 self.act_auto.blockSignals(True)
                 self.act_auto.setChecked(val != "continuous")
@@ -2025,7 +2019,8 @@ class MainWindow(QMainWindow):
         except Exception:                                  # noqa: BLE001
             pass
         extra = "（只取图、不检测）" if val == "continuous" else "（每来一张触发图就检测）"
-        self.statusBar().showMessage(f"触发模式 → {label}（{note}，全部机位）{extra}", 6000)
+        self.statusBar().showMessage(
+            f"机位{int(getattr(self, 'active', 0)) + 1} 触发模式 → {label}（{note}，只改这一台）{extra}", 6000)
 
 
     def _on_auto_detect_toggled(self, on: bool) -> None:
@@ -5106,6 +5101,14 @@ class MainWindow(QMainWindow):
         try:
             self.statusBar().showMessage("窗口方式：重叠" if mode == "overlap" else "窗口方式：平铺", 4000)
         except Exception:                                    # noqa: BLE001
+            pass
+
+    def _on_tile_clicked(self, idx: int) -> None:
+        """v156：点哪个机位画面 → 那个机位高亮(active)，之后参数/触发都改这一台。"""
+        try:
+            if 0 <= int(idx) < len(self.tiles) and int(idx) != int(self.active):
+                self.cb_station.setCurrentIndex(int(idx))   # → _on_station_changed → tile.set_active 高亮
+        except Exception:                                # noqa: BLE001
             pass
 
     def _toggle_big_tile(self, idx=None) -> None:
