@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v149  (2026-12-30)")
+        self.setWindowTitle("JD.vision   v150  (2026-12-30)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -476,6 +476,15 @@ class MainWindow(QMainWindow):
             self.act_layout_overlap.setCheckable(True)
             self.act_layout_tile.triggered.connect(lambda: self._set_window_mode("tile"))
             self.act_layout_overlap.triggered.connect(lambda: self._set_window_mode("overlap"))
+            self.menu_win_layout.addSeparator()
+            self.act_big_tile = self.menu_win_layout.addAction("放大 / 还原当前机位（F10）")
+            self.act_big_tile.setCheckable(True)
+            try:
+                self.act_big_tile.setShortcut("F10")
+            except Exception:                                # noqa: BLE001
+                pass
+            self.act_big_tile.setToolTip("把当前机位画面放大到整个画面区；也可直接双击画面放大，再双击还原")
+            self.act_big_tile.triggered.connect(lambda *_: self._toggle_big_tile())
             self.btn_win_layout.setMenu(self.menu_win_layout)
             tb.addWidget(self.btn_win_layout)
             try:
@@ -1255,6 +1264,10 @@ class MainWindow(QMainWindow):
                 lambda key, i=idx: self._defer_item_menu(key, i))
             tile.view.trackCreated.connect(
                 lambda rect, i=idx: self._on_track_created(rect) if i == self.active else None)
+            try:
+                tile.doubleClicked.connect(self._toggle_big_tile)
+            except Exception:                            # noqa: BLE001
+                pass
             self.grid.addWidget(tile, idx // cols, idx % cols)
             self.tiles.append(tile)
         self._apply_overlay()
@@ -1821,7 +1834,7 @@ class MainWindow(QMainWindow):
             _res = snap.last_result
             if _res is not None:
                 try:
-                    _ck = (_res.get("frame"), _res.get("elapsed_ms"), _res.get("ok"))
+                    _ck = (idx, _res.get("frame"), _res.get("elapsed_ms"), _res.get("ok"))   # v150: 带机位，避免多相机同帧号相互顶掉
                     if _ck != getattr(self, "_last_comms_key", None):
                         self._last_comms_key = _ck
                         if self._comms is not None:
@@ -5067,10 +5080,42 @@ class MainWindow(QMainWindow):
             self.act_layout_overlap.setChecked(mode == "overlap")
         except Exception:                                    # noqa: BLE001
             pass
+        self._big_tile = None                          # 切平铺/重叠时退出单机位放大
         self._apply_window_layout()
         try:
             self.statusBar().showMessage("窗口方式：重叠" if mode == "overlap" else "窗口方式：平铺", 4000)
         except Exception:                                    # noqa: BLE001
+            pass
+
+    def _toggle_big_tile(self, idx=None) -> None:
+        """v150：双击画面 / 窗口▾→放大当前机位 → 该机位画面铺满整个画面区；再操作一次还原。"""
+        try:
+            cur = getattr(self, "_big_tile", None)
+            try:
+                if idx is None or isinstance(idx, bool):
+                    idx = int(getattr(self, "active", 0))
+                else:
+                    idx = int(idx)
+            except Exception:                              # noqa: BLE001
+                idx = int(getattr(self, "active", 0))
+            if cur is not None and idx == int(cur):
+                self._big_tile = None                      # 再点/再双击 = 还原
+            else:
+                if not (0 <= idx < len(self.tiles)):
+                    return
+                self._big_tile = idx
+                if idx != getattr(self, "active", -1):
+                    try:
+                        self.cb_station.setCurrentIndex(idx)
+                    except Exception:                      # noqa: BLE001
+                        pass
+            self._apply_window_layout()
+            if getattr(self, "_big_tile", None) is None:
+                self.statusBar().showMessage("已还原多机位画面（平铺 / 重叠）", 3000)
+            else:
+                self.statusBar().showMessage(
+                    f"已放大 相机{int(self._big_tile) + 1}（双击画面 或 窗口▾→放大/还原 可恢复）", 5000)
+        except Exception:                                  # noqa: BLE001
             pass
 
     def _apply_window_layout(self) -> None:
@@ -5078,17 +5123,31 @@ class MainWindow(QMainWindow):
             lay = dict(self.settings.get("window_layout", {}) or {})
             count = len(self.tiles)            # 识别到几台相机就显示几个窗口
             mode = str(lay.get("mode", "tile") or "tile")
+            big = getattr(self, "_big_tile", None)
+            if big is not None and not (0 <= int(big) < count):
+                big = None
+                self._big_tile = None
             for i, tile in enumerate(self.tiles):
-                tile.setVisible(i < count)
+                tile.setVisible((i == big) if big is not None else (i < count))
             for i in reversed(range(self.grid.count())):
                 self.grid.takeAt(i)
-            if mode == "overlap":
+            if big is not None:
+                self.grid.addWidget(self.tiles[int(big)], 0, 0)      # 单机位放大占满
+            elif mode == "overlap":
                 for tile in self.tiles:
                     self.grid.addWidget(tile, 0, 0)
             else:
                 cols = 3 if len(self.tiles) > 2 else 1
                 for idx, tile in enumerate(self.tiles):
                     self.grid.addWidget(tile, idx // cols, idx % cols)
+            try:
+                _ab = getattr(self, "act_big_tile", None)
+                if _ab is not None:
+                    _ab.blockSignals(True)
+                    _ab.setChecked(big is not None)
+                    _ab.blockSignals(False)
+            except Exception:                              # noqa: BLE001
+                pass
         except Exception:                                # noqa: BLE001
             pass
 

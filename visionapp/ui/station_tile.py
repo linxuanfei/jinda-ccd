@@ -13,6 +13,7 @@ class StationTile(QWidget):
     """一个机位的显示单元。"""
 
     clicked = Signal(int)
+    doubleClicked = Signal(int)          # v150：双击画面 → 放大/还原该机位
 
     def __init__(self, index: int, name: str, parent=None):
         super().__init__(parent)
@@ -45,6 +46,7 @@ class StationTile(QWidget):
         self.view = ImageView()
         self.view.setMinimumHeight(180)
         self.view.viewClicked.connect(lambda: self.clicked.emit(self.index))
+        self.view.viewDoubleClicked.connect(lambda: self.doubleClicked.emit(self.index))
         v.addWidget(self.view, 1)
 
         # 画面右下角 HUD：FPS / 单帧耗时（不再占用右侧统计面板）

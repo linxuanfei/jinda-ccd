@@ -411,6 +411,7 @@ class ImageView(QGraphicsView):
     roiCreated = Signal(object)            # 用户空白处拖出新框
     calibPointClicked = Signal(float, float)   # 标定模式下的点击（图像坐标）
     viewClicked = Signal()                     # 用户点了这个视图（用于切换当前机位）
+    viewDoubleClicked = Signal()               # v150：用户双击画面（放大/还原该机位）
     trackCreated = Signal(object)              # 用户画出跟踪框
     lineCreated = Signal(object)               # 用户画出一条线（线形 ROI）
     itemMenuRequested = Signal(str)            # 右键点了某个检测框（要弹菜单）
@@ -1362,9 +1363,13 @@ class ImageView(QGraphicsView):
         return QPointF(anchor.x() + length * math.cos(rad), anchor.y() + length * math.sin(rad))
 
     def mouseDoubleClickEvent(self, event) -> None:      # noqa: N802
-        """双击画面 = 恢复"铺满窗口"（看局部后想拉回全图）。"""
+        """双击画面 = 恢复"铺满窗口" + 放大/还原该机位（v150）。"""
         self.fit_window()
         self.viewClicked.emit()
+        try:
+            self.viewDoubleClicked.emit()
+        except Exception:                                # noqa: BLE001
+            pass
         event.accept()
 
     def mouseReleaseEvent(self, event) -> None:    # noqa: N802

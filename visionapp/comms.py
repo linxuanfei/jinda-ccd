@@ -198,12 +198,13 @@ class CommsBridge(QObject):
         self._threads = []
 
     def send_result(self, ok: bool) -> None:
-        if not self.plc.enabled:
-            return
-        with self._lock:
-            self._plc_queue.append(bool(ok))
-            if len(self._plc_queue) > 50:
-                self._plc_queue = self._plc_queue[-50:]
+        # v150：PLC 通讯 和 IO 卡输出 是各自独立的开关 —— 以前没开 PLC 通讯就直接 return，
+        #        导致只开了"IO 卡 OK/NG 线圈输出"时结果根本发不出去。现在分别判断。
+        if self.plc.enabled:
+            with self._lock:
+                self._plc_queue.append(bool(ok))
+                if len(self._plc_queue) > 50:
+                    self._plc_queue = self._plc_queue[-50:]
         if self.io.enabled and self.io.use_outputs:
             try:
                 self._pulse_io(bool(ok))
