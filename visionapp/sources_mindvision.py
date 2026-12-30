@@ -969,6 +969,7 @@ class MindVisionSource(FrameSource):
         self._pending = None
         self._latest = None                 # 后台线程保留的最新帧（BGR）
         self._latest_seq = 0
+        self._last_taken_seq = 0          # v151：上一张已取走的后台帧序号（防同一帧反复计数）
         self._grab_thread = None
         self._grabbing = False
         self._grab_lock = None
@@ -1165,9 +1166,29 @@ class MindVisionSource(FrameSource):
             raise MindVisionError("相机还没打开")
         image = self._pending
         self._pending = None
+        if image is None and getattr(self, "_grabbing", False) and self._grab_thread is not None:
+            # v151：硬件/软触发模式下后台线程一直收帧。以前 read() 每次都把同一个 latest 缓存帧
+            # 交出去 → 一按开始，同一张图被反复检测、OK/NG 计数一直涨（还不等触发）。
+            # 现在只取“还没被取走过的新帧”（按 latest_seq 判断），没有新帧就等到超时返回 None。
+            import time as _time
+            deadline = _time.time() + max(0.05, float(timeout_ms) / 1000.0)
+            while True:
+                if int(self._latest_seq) != int(getattr(self, "_last_taken_seq", 0)):
+                    with (self._grab_lock or __import__("threading").Lock()):
+                        if (self._latest is not None
+                                and int(self._latest_seq) != int(getattr(self, "_last_taken_seq", 0))):
+                            image = self._latest
+                            self._last_taken_seq = int(self._latest_seq)
+                            self._latest = None
+                    if image is not None:
+                        break
+                if _time.time() >= deadline:
+                    break
+                _time.sleep(0.004)
+            if image is None:
+                return None
         if image is None:
-            image = self.latest()
-        if image is None:
+            # 连续模式（后台线程已停）→ 直接向 SDK 同步取一帧
             image = self._sdk_grab(int(timeout_ms))
         if image is None:
             return None
@@ -1197,6 +1218,16 @@ class MindVisionSource(FrameSource):
             raise MindVisionError("当前相机驱动不支持设置分辨率")
         with self._sdk_lock:
             fn(self._handle, width, height)
+        self._pending = None
+
+    def mark_latest_consumed(self) -> None:
+        """v151：把当前缓存帧标为已消费/丢弃 —— 点【开始】时调用，旧缓存帧不再被当成新帧计数。"""
+        try:
+            with (self._grab_lock or __import__("threading").Lock()):
+                self._last_taken_seq = int(self._latest_seq)
+                self._latest = None
+        except Exception:                                     # noqa: BLE001
+            pass
         self._pending = None
 
     def grab_once(self, timeout_ms: int = 1500):

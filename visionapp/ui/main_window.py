@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v150  (2026-12-30)")
+        self.setWindowTitle("JD.vision   v151  (2026-12-30)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1472,6 +1472,14 @@ class MainWindow(QMainWindow):
             # 正在跑的只是"自动预览"线程（auto_detect=False）→ 不等 join，直接停掉再正式启动
             self._stop_all_nowait()
         self.merged_alarm.cfg = AlarmConfig.from_dict(self.settings.alarm_cfg)
+        # v151：开始前丢掉各相机缓存里的旧帧（否则一按开始会先把上一张旧图多检测/多计数一次）
+        for _st in self.manager.stations:
+            _s0 = getattr(_st, "source", None)
+            try:
+                if _s0 is not None and hasattr(_s0, "mark_latest_consumed"):
+                    _s0.mark_latest_consumed()
+            except Exception:                              # noqa: BLE001
+                pass
         self.manager.start_all(self.cb_mode.currentData())
         self._run_active = True
         self._set_edit_locked(True)                 # 开始 = 调试完成：检测框操作锁住
