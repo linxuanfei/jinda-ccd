@@ -1,4 +1,4 @@
-"""P1 收尾自测：机位独立输出/报警、权限、产线配置对话框。"""
+﻿"""P1 收尾自测：机位独立输出/报警、权限、产线配置对话框。"""
 
 from __future__ import annotations
 
@@ -108,7 +108,7 @@ def main() -> int:
     win.timer.stop()
     print(f"[5] 启动身份={win.role} 编辑面板可用={win.editor_panel.isEnabled()}")
     # v160: 密码已改空 → 启动即工程师权限（原“未登录=操作员”的断言已过时）
-    if win.role != "engineer" or not win.editor_panel.isEnabled() or win.security.has_password():
+    if win.role != "engineer" or not win.editor_panel.isEnabled() or win.security.has_password:
         fails.append("v160 密码空：启动应为工程师、编辑面板可用")
     win.role = "operator"
     win._apply_role()
@@ -165,3 +165,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
