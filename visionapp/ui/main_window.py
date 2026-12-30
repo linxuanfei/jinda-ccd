@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.merged_alarm = Alarm(AlarmConfig.from_dict(self.settings.alarm_cfg))
 
         self.manager = self._make_manager(line, recipe, source, path)
-        self.setWindowTitle("JD.vision   v154  (2026-12-30)")
+        self.setWindowTitle("JD.vision   v155  (2026-12-30)")
         self.resize(1720, 1000)
         self.showMaximized()          # 现场要求：打开就最大化
 
@@ -1279,6 +1279,10 @@ class MainWindow(QMainWindow):
         self.cb_station.setCurrentIndex(self.active)
         self._building = False
         try:
+            self._sync_trigger_combo()
+        except Exception:                                # noqa: BLE001
+            pass
+        try:
             self._apply_window_layout()
         except Exception:                                # noqa: BLE001
             pass
@@ -1319,12 +1323,12 @@ class MainWindow(QMainWindow):
             pass
 
     def _on_station_changed(self, idx: int) -> None:
-        self._sync_trigger_combo()
         if self._building or not (0 <= idx < len(self.tiles)):
             return
         self._store_active_calibration()                 # 先存旧相机的标定
         self.active = idx
         self._load_station_calibration()                 # 再载入新相机自己的标定
+        self._sync_trigger_combo()                       # v155: 切完 active 再同步触发下拉(原来用旧机位刷)
         for i, tile in enumerate(self.tiles):
             tile.set_active(i == idx)
         self._refresh_item_list()
@@ -1462,7 +1466,13 @@ class MainWindow(QMainWindow):
 
     def start_run(self) -> None:
         for _st in self.manager.stations:
-            _st.runner.set_auto_detect(True)         # v136：自动检测框已删；运行/触发都检测
+            _tg = "hardware"
+            try:
+                _tg = str((getattr(_st.cfg, "source", {}) or {}).get("trigger") or "hardware")
+            except Exception:                            # noqa: BLE001
+                pass
+            # v155：连续采集 = 调机预览，不自动检测计数；硬件/软触发才检测
+            _st.runner.set_auto_detect(_tg != "continuous")
         if getattr(self, "_run_active", False) and self.manager.running():
             return
         if not any(st.source for st in self.manager.stations if st.cfg.enabled):
@@ -1972,22 +1982,28 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "打不开原厂相机设置", str(exc))
 
     def _on_trigger_changed(self) -> None:
-        """切换当前机位相机的触发模式（立即下发给相机）。"""
+        """v155：切换触发模式 = 整线所有机位一起改（一个下拉控制全部相机，不再只改当前机位）。"""
         val = self.cb_trigger.currentData()
-        st = self.station
-        src = st.source
-        cfg = dict(getattr(st.cfg, "source", {}) or {})
-        cfg["trigger"] = val
-        st.cfg.source = cfg
-        self.settings.set("last_source", cfg)
         applied = False
-        if src is not None and hasattr(src, "apply_tune"):
-            try:
-                src.apply_tune(trigger=val)
-                applied = True
-            except Exception as exc:                       # noqa: BLE001
-                self.statusBar().showMessage(f"触发切换失败：{exc}", 6000)
-                return
+        errs = []
+        for st in self.manager.stations:
+            src = st.source
+            cfg = dict(getattr(st.cfg, "source", {}) or {})
+            cfg["trigger"] = val
+            st.cfg.source = cfg
+            if src is not None and hasattr(src, "apply_tune"):
+                try:
+                    src.apply_tune(trigger=val)
+                    applied = True
+                except Exception as exc:                   # noqa: BLE001
+                    errs.append(str(exc))
+        try:
+            self.settings.set("last_source", dict(self.station.cfg.source or {}))
+        except Exception:                                  # noqa: BLE001
+            pass
+        if errs:
+            self.statusBar().showMessage(f"触发切换失败：{errs[0]}", 6000)
+            return
         if getattr(self, "_image_mode", False):
             # 当前是图片模式：切触发等于要回到相机
             if self._reopen_camera():
@@ -2000,15 +2016,17 @@ class MainWindow(QMainWindow):
         note = "已下发到相机" if applied else "已记录（下次连接生效）"
         # 现场规则：连续模式只用来调机/取原图，不触发检测；硬件触发才拍照检测
         try:
-            st.runner.set_auto_detect(val != "continuous")
+            for _st in self.manager.stations:              # v155：全部机位都一样
+                _st.runner.set_auto_detect(val != "continuous")
             if getattr(self, "act_auto", None) is not None:
                 self.act_auto.blockSignals(True)
                 self.act_auto.setChecked(val != "continuous")
                 self.act_auto.blockSignals(False)
-        except Exception:                                # noqa: BLE001
+        except Exception:                                  # noqa: BLE001
             pass
         extra = "（只取图、不检测）" if val == "continuous" else "（每来一张触发图就检测）"
-        self.statusBar().showMessage(f"触发模式 → {label}（{note}）{extra}", 6000)
+        self.statusBar().showMessage(f"触发模式 → {label}（{note}，全部机位）{extra}", 6000)
+
 
     def _on_auto_detect_toggled(self, on: bool) -> None:
         """自动检测开关：关掉后连续取图只预览，不计数。"""
@@ -2027,11 +2045,6 @@ class MainWindow(QMainWindow):
             self.cb_trigger.blockSignals(True)
             self.cb_trigger.setCurrentIndex(idx)
             self.cb_trigger.blockSignals(False)
-        try:
-            # 连续模式只取图不检测；硬件/软触发才检测
-            self.station.runner.set_auto_detect(val != "continuous")
-        except Exception:                                # noqa: BLE001
-            pass
         is_mv = cfg.get("kind") == "mindvision"
         # 图片/文件夹模式下也允许选（先记下来，接回相机时生效）
         self.cb_trigger.setEnabled(is_mv or cfg.get("kind") == "folder")
